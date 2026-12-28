@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "No file, shell or HTTP plugins: the UI reaches the system only through Orion's own commands.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

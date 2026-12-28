@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>NSCameraUsageDescription</key><string>Orion uses the camera for Vision and streaming.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Orion uses the microphone for speech input.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>Orion sends text to a nearby Orion over Bluetooth.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Orion finds and talks to devices on your hotspot.</string>
+</dict></plist>

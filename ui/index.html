@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#fff8f2">
+<meta name="color-scheme" content="only light">
+<title>Orion</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-t="wo">
+<div id="wall"></div>
+<div id="app">
+<header><img class="lg" alt="Orion logo"><div><h1>ORION</h1><small>Hi, <span class="uname">Lemon</span></small></div><span class="sp"></span><button id="mus" title="Background music">♫</button><button id="ssbtn" title="Screensaver" aria-label="Screensaver">✦<span class="wd"> Screensaver</span></button></header>
+<main id="main">
+
+<section><div class="wrap">
+ <img id="orb" class="lg" alt="">
+ <div class="row" style="justify-content:center">
+  <button id="mic">🎙 Speak</button><button id="tts" class="on">🔊 Voice reply</button><button id="vis">👁 Vision</button><button id="grant" class="p">Grant access</button></div>
+ <div class="mut" id="modelline" style="text-align:center"></div>
+ <div class="mut" id="gstat" style="text-align:center">Access: not granted</div>
+ <div class="card" id="vbox" hidden><video id="cam" autoplay muted playsinline></video><div class="mut" id="vnote"></div></div>
+ <div class="card" style="display:flex;flex-direction:column;gap:10px;flex:1">
+  <div class="msgs" id="ai"></div>
+  <form class="row nw" data-f="ai"><input type="text" placeholder="Ask Orion…"><button class="p">Send</button></form></div>
+ <div id="term"><div id="tlog">orion terminal — grant access, then type help</div><form class="row nw" id="tform"><span style="color:var(--a)">orion $</span><input id="tin" autocomplete="off" autocapitalize="off" spellcheck="false"></form></div>
+</div></section>
+
+<section><div class="wrap">
+ <div class="card"><h2>Hotspot streaming</h2><p class="mut">The host turns on its hotspot and hosts. A device on that hotspot opens this screen, enters the address and code, and watches.</p>
+  <div class="row" style="margin-top:10px"><button class="p" id="host">Host a stream</button><select id="src" style="width:auto"><option value="cam">Camera</option><option value="graph">Device stats graph</option></select></div>
+  <p class="code" id="hinfo" hidden></p></div>
+ <div class="card"><h3>Watch a host</h3><div class="row nw"><input type="text" class="addr" id="jaddr" placeholder="Host address"><input type="text" class="pin" id="jcode" placeholder="Code" inputmode="numeric" maxlength="6"></div>
+  <div class="row" style="margin-top:8px"><button class="find" data-to="j">Find hosts</button><button class="p" id="join">Join</button></div><div class="row found" id="jfound" style="margin-top:8px"></div></div>
+ <div class="card"><canvas class="feed" id="feed" width="640" height="360"></canvas><video id="scam" autoplay muted playsinline hidden></video><div class="row" style="margin-top:9px"><span class="mut" id="sstat">Idle</span><span class="sp"></span><button id="exp">Export HTML</button></div></div>
+</div></section>
+
+<section><div class="wrap">
+ <div class="card"><h2>Remote AI</h2><p class="mut">Ask the AI running on the host. The video stays on hotspot; your prompt and its reply go over the link you pick here.</p>
+  <div class="row nw" style="margin-top:10px"><select id="rvia"><option value="bt">Bluetooth</option><option value="hot">Hotspot</option></select><input type="text" class="pin" id="rcode" placeholder="Code" inputmode="numeric" maxlength="6"></div>
+  <div id="rnet"><div class="row nw" style="margin-top:8px"><input type="text" class="addr" id="raddr" placeholder="Host address"><button class="find" data-to="r">Find</button></div><div class="row found" id="rfound" style="margin-top:8px"></div></div></div>
+ <div class="card" style="display:flex;flex-direction:column;gap:10px;flex:1"><div class="msgs" id="remote"></div><form class="row nw" data-f="remote"><input type="text" placeholder="Message the host's AI…"><button class="p">Send</button></form></div>
+</div></section>
+
+<section><div class="wrap">
+ <div class="card"><div class="row"><h2>Nearby chat</h2><span class="sp"></span><button id="visible">Be visible</button></div>
+  <p class="code" id="minfo" hidden></p>
+  <div class="row nw" style="margin-top:10px"><select id="cvia"><option value="bt">Text via Bluetooth</option><option value="hot">Text via hotspot</option></select><input type="text" class="pin" id="ccode" placeholder="Their code" inputmode="numeric" maxlength="6"></div>
+  <div class="row nw" style="margin-top:8px"><input type="text" class="addr" id="caddr" placeholder="Their address (hotspot)"><button class="find" data-to="c">Find</button></div><div class="row found" id="cfound" style="margin-top:8px"></div></div>
+ <div class="card" style="display:flex;flex-direction:column;gap:10px;flex:1"><div class="msgs" id="chat"></div>
+  <form class="row nw" data-f="chat"><button type="button" id="att">📎</button><input type="text" placeholder="Message…"><button class="p">Send</button></form><input type="file" id="file" multiple hidden></div>
+</div></section>
+
+<section><div class="wrap" style="align-items:center">
+ <div class="row"><h2>Tetris · Endless</h2><span class="tag">score <b id="score">0</b></span><span class="tag">lines <b id="lines">0</b></span><span class="tag">level <b id="lvl">1</b></span></div>
+ <canvas id="tet" width="300" height="600"></canvas>
+ <div class="row pad nw"><button data-k="l">◀</button><button data-k="r">▶</button><button data-k="u">⟳</button><button data-k="d">▼</button><button data-k="s">⤓</button><button data-k="p" class="p" id="play" aria-label="Play or pause">▶︎</button></div>
+ <div class="mut">Keys: ← → ↑ ↓, Space to drop, P to pause. A full board clears itself and play continues.</div>
+</div></section>
+
+<section><div class="wrap">
+ <div class="card"><div class="row"><h2>AI models</h2><span class="sp"></span><span class="tag" id="netstat">internet off</span></div>
+  <p class="mut">Downloads from Hugging Face into Orion/models, then runs offline.</p><p class="mut" id="spec" style="margin-top:8px"></p></div>
+ <div id="mlist" style="display:flex;flex-direction:column;gap:12px"></div>
+ <p class="mut">Kimi is Moonshot's model line. Its current K-series needs hundreds of GB, so only the smaller Moonlight model is listed. Sizes are approximate.</p>
+</div></section>
+
+<section><div class="wrap">
+ <div class="card"><h3>Internet &amp; models</h3>
+  <label class="sw2"><input type="checkbox" id="net"> Allow internet (Hugging Face downloads only)</label>
+  <label class="sw2"><input type="checkbox" id="choose"> Let me choose from the recommended models</label></div>
+ <div class="card"><h3>Privacy · Orion folder</h3><p class="mut">Orion reads and writes only inside its own folder. Files you pick are copied into it.</p><p class="mut" id="root"></p><pre id="tree"></pre></div>
+ <div class="card"><h3>Profile</h3><input type="text" id="name" value="Lemon" maxlength="32" placeholder="Your username"></div>
+ <div class="card"><h3>Theme</h3><div class="themes" id="themes"></div></div>
+ <div class="card"><h3>Music</h3><p class="mut" id="track"></p><div class="row" style="margin:8px 0"><button id="addm">＋ Add your music</button><button id="defm">Use default</button></div><input type="range" id="vol" min="0" max="1" step=".01" value=".45" aria-label="Volume"><input type="file" id="mfile" accept="audio/*" hidden></div>
+ <div class="card"><h3>Background</h3><div class="row"><button id="addbg">＋ Add background image</button><button id="defbg">Reset</button></div><input type="file" id="bgfile" accept="image/*" hidden></div>
+ <div class="card"><h3>Screensaver &amp; loading</h3><select id="idle"><option value="30">After 30 seconds idle</option><option value="60" selected>After 1 minute idle</option><option value="300">After 5 minutes idle</option><option value="0">Never</option></select><div class="row" style="margin-top:9px"><button id="ssbtn2">Preview screensaver</button><button id="reload">Replay loading screen</button></div></div>
+</div></section>
+</main>
+<nav id="nav"></nav>
+</div>
+
+<div id="modal"><div class="card"><h2>Allow Orion access?</h2><p class="mut">Microphone, camera (vision and streaming) and, on computers, control from a terminal. You can revoke it at any time.</p><button class="p" data-g="temp">Temporary — 15 minutes</button><button data-g="always">24/7 — until I revoke it</button><button data-g="">Don't allow</button></div></div>
+
+<div id="ss"><canvas id="scene"></canvas><canvas id="fallback" hidden></canvas><canvas id="logo3d" aria-label="Orion logo in 3D"></canvas><img id="sslogo" class="lg" alt="" hidden><div id="sshint">LOADING</div><div id="sstools"><button id="bplay" aria-pressed="false">✋ Play with logo</button><button id="bhide" aria-pressed="false">◌ Hide logo</button><button id="bexit" aria-label="Exit screensaver">✕</button></div></div>
+<audio id="bgm" loop></audio>
+<script src="three.min.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

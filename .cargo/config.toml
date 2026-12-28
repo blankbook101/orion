@@ -1,0 +1,5 @@
+# llama.cpp takes its CPU instruction set from here. Without this, PC builds use
+# plain SSE2 and answer several times more slowly. x86-64-v3 = AVX2, roughly any
+# Intel/AMD CPU since 2013-2015. Delete these lines to support older machines.
+[target.'cfg(all(target_arch = "x86_64", not(target_os = "android")))']
+rustflags = ["-C", "target-cpu=x86-64-v3"]
