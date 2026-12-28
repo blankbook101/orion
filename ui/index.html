@@ -37,17 +37,20 @@
 </div></section>
 
 <section><div class="wrap">
- <div class="card"><h2>Remote AI</h2><p class="mut">Ask the AI running on the host. The video stays on hotspot; your prompt and its reply go over the link you pick here.</p>
-  <div class="row nw" style="margin-top:10px"><select id="rvia"><option value="bt">Bluetooth</option><option value="hot">Hotspot</option></select><input type="text" class="pin" id="rcode" placeholder="Code" inputmode="numeric" maxlength="6"></div>
-  <div id="rnet"><div class="row nw" style="margin-top:8px"><input type="text" class="addr" id="raddr" placeholder="Host address"><button class="find" data-to="r">Find</button></div><div class="row found" id="rfound" style="margin-top:8px"></div></div></div>
+ <div class="card"><h2>Remote AI</h2><p class="mut">Ask the AI running on a host. Type the code shown on the host, then find it over Bluetooth or hotspot.</p>
+  <div class="row nw" style="margin-top:10px"><input type="text" class="pin" id="rcode" placeholder="Code" inputmode="numeric" maxlength="6"><button class="p" id="rfind">Scan for host</button></div>
+  <div class="row nw" style="margin-top:8px"><input type="text" class="addr" id="raddr" placeholder="Or type the host address"><button id="rgo">Connect</button></div>
+  <div id="rlist" style="margin-top:8px"></div><p class="mut" id="lstat" style="margin-top:8px">Not linked</p></div>
  <div class="card" style="display:flex;flex-direction:column;gap:10px;flex:1"><div class="msgs" id="remote"></div><form class="row nw" data-f="remote"><input type="text" placeholder="Message the host's AI…"><button class="p">Send</button></form></div>
 </div></section>
 
 <section><div class="wrap">
  <div class="card"><div class="row"><h2>Nearby chat</h2><span class="sp"></span><button id="visible">Be visible</button></div>
   <p class="code" id="minfo" hidden></p>
-  <div class="row nw" style="margin-top:10px"><select id="cvia"><option value="bt">Text via Bluetooth</option><option value="hot">Text via hotspot</option></select><input type="text" class="pin" id="ccode" placeholder="Their code" inputmode="numeric" maxlength="6"></div>
-  <div class="row nw" style="margin-top:8px"><input type="text" class="addr" id="caddr" placeholder="Their address (hotspot)"><button class="find" data-to="c">Find</button></div><div class="row found" id="cfound" style="margin-top:8px"></div></div>
+  <div class="row" id="friends" style="margin-top:10px"></div>
+  <div class="row nw" style="margin-top:10px"><input type="text" class="pin" id="ccode" placeholder="Code" inputmode="numeric" maxlength="6"><button class="p" id="cfind">＋ Find people</button></div>
+  <div class="row nw" style="margin-top:8px"><input type="text" class="addr" id="caddr" placeholder="Or type their address"><button id="cgo">Connect</button></div>
+  <div id="clist" style="margin-top:8px"></div></div>
  <div class="card" style="display:flex;flex-direction:column;gap:10px;flex:1"><div class="msgs" id="chat"></div>
   <form class="row nw" data-f="chat"><button type="button" id="att">📎</button><input type="text" placeholder="Message…"><button class="p">Send</button></form><input type="file" id="file" multiple hidden></div>
 </div></section>
@@ -71,7 +74,7 @@
   <label class="sw2"><input type="checkbox" id="net"> Allow internet (Hugging Face downloads only)</label>
   <label class="sw2"><input type="checkbox" id="choose"> Let me choose from the recommended models</label></div>
  <div class="card"><h3>Privacy · Orion folder</h3><p class="mut">Orion reads and writes only inside its own folder. Files you pick are copied into it.</p><p class="mut" id="root"></p><pre id="tree"></pre></div>
- <div class="card"><h3>Profile</h3><input type="text" id="name" value="Lemon" maxlength="32" placeholder="Your username"></div>
+ <div class="card"><h3>Profile</h3><input type="text" id="name" value="Lemon" maxlength="32" placeholder="Your username"><div class="row" style="margin-top:9px"><button id="logout">Log out</button></div><p class="idbox">Your device ID<b class="myid"></b></p><h3 style="margin-top:12px">Accepted people</h3><div id="trusted"></div><p class="mut" style="margin-top:8px">The name here is what others see. You still sign in with the username you registered.</p></div>
  <div class="card"><h3>Theme</h3><div class="themes" id="themes"></div></div>
  <div class="card"><h3>Music</h3><p class="mut" id="track"></p><div class="row" style="margin:8px 0"><button id="addm">＋ Add your music</button><button id="defm">Use default</button></div><input type="range" id="vol" min="0" max="1" step=".01" value=".45" aria-label="Volume"><input type="file" id="mfile" accept="audio/*" hidden></div>
  <div class="card"><h3>Background</h3><div class="row"><button id="addbg">＋ Add background image</button><button id="defbg">Reset</button></div><input type="file" id="bgfile" accept="image/*" hidden></div>
@@ -81,6 +84,17 @@
 <nav id="nav"></nav>
 </div>
 
+<div id="trust" hidden><div class="card" role="dialog" aria-modal="true"><h2 id="ttitle"></h2><p class="mut" id="ttext"></p>
+ <p class="idbox">Their ID<b id="tid"></b></p><p class="idbox">Your ID<b class="myid"></b></p>
+ <button id="tyes"></button><button id="tno"></button></div></div>
+<div id="auth" hidden><form class="card" id="aform" novalidate>
+ <img class="lg" alt="Orion logo" src="logo.png"><h2 id="atitle"></h2><p class="mut" id="ahint"></p>
+ <div id="atabs"><button type="button" data-m="in">Sign in</button><button type="button" data-m="up">Register</button></div>
+ <input type="text" id="auser" placeholder="Username" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false">
+ <div class="pw"><input type="password" id="apass" placeholder="Password" maxlength="128" autocomplete="off"><button type="button" id="asee">Show</button></div>
+ <input type="password" id="apass2" placeholder="Repeat password" maxlength="128" autocomplete="off">
+ <p class="mut" id="aerr" role="alert"></p><button class="p" id="ago"></button>
+</form></div>
 <div id="modal"><div class="card"><h2>Allow Orion access?</h2><p class="mut">Microphone, camera (vision and streaming) and, on computers, control from a terminal. You can revoke it at any time.</p><button class="p" data-g="temp">Temporary — 15 minutes</button><button data-g="always">24/7 — until I revoke it</button><button data-g="">Don't allow</button></div></div>
 
 <div id="ss"><canvas id="scene"></canvas><canvas id="fallback" hidden></canvas><canvas id="logo3d" aria-label="Orion logo in 3D"></canvas><img id="sslogo" class="lg" alt="" hidden><div id="sshint">LOADING</div><div id="sstools"><button id="bplay" aria-pressed="false">✋ Play with logo</button><button id="bhide" aria-pressed="false">◌ Hide logo</button><button id="bexit" aria-label="Exit screensaver">✕</button></div></div>

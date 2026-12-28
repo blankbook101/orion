@@ -31,9 +31,10 @@ desktop installers and an Android debug APK. **The workflow has not been run yet
 
 Use the workflow above, or with Android Studio and the NDK installed:
 
-    npx @tauri-apps/cli@2 android init
+    npm install --save-dev @tauri-apps/cli@2
+    npx tauri android init
     python3 scripts/android_permissions.py
-    npx @tauri-apps/cli@2 android build --debug --apk --target aarch64
+    LLAMA_LIB_PROFILE=Release npx tauri android build --debug --apk --target aarch64
 
 ## iOS
 
@@ -57,6 +58,18 @@ or from source:
 1. Device A turns on its hotspot; device B joins it.
 2. On A: Stream → Host a stream (or Chat → Be visible). Note the address and six-digit code.
 3. On B: enter them under Watch a host, Chat or Remote.
+
+## Account
+
+Register on first launch, then sign in each time the app starts. One account per device; only an Argon2 hash
+is stored, in `accounts.json`. It locks the app but does not encrypt the folder. There is no password recovery:
+delete `accounts.json` to register again (on Android, clear the app's data, which also removes models).
+
+## Device ID and people
+
+Each account gets a random key (`identity.key`); the ID shown is a fingerprint of it, not a hardware ID. You accept a
+person once, after comparing IDs, and are warned if a different ID uses an accepted name. Chat, files and AI
+questions are signed; they are not encrypted.
 
 ## The Orion folder
 

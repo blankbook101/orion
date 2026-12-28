@@ -21,12 +21,19 @@ addEventListener('resize',()=>main.scrollLeft=page*main.clientWidth);
 /* music, background */
 const bgm=q('#bgm');let wantMusic=true,musicUrl='';
 function music(){if(wantMusic&&bgm.src)bgm.play().then(()=>q('#mus').classList.add('on')).catch(()=>{})}
+/* the Linux web view sometimes fails a first load: reload a few times before giving up */
+let retries=0;bgm.addEventListener('playing',()=>{retries=0});
+bgm.addEventListener('error',()=>{if(retries<6){retries++;setTimeout(()=>{bgm.load();music()},700*retries)}});
 const MIME={mp3:'audio/mpeg',m4a:'audio/mp4',aac:'audio/aac',ogg:'audio/ogg',opus:'audio/ogg',wav:'audio/wav',flac:'audio/flac',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp'};
 const ext=n=>(n.split('.').pop()||'').toLowerCase();
 async function blobUrl(rel){return URL.createObjectURL(new Blob([await invoke('read_file',{rel})],{type:MIME[ext(rel)]||'application/octet-stream'}))}
-async function setMusic(rel){URL.revokeObjectURL(musicUrl);musicUrl='';
- try{if(rel)musicUrl=await blobUrl(rel)}catch(e){rel=null}
- bgm.src=musicUrl||'bgm.mp3';q('#track').textContent=rel?rel.split('/')[1]:'get away (Slowed) — default';music()}
+/* Linux web views cannot stream media from inside the app package, so the default track is loaded into memory too */
+let defUrl,musicTurn=0;const defaultTrack=()=>defUrl||=fetch('bgm.mp3').then(r=>r.blob()).then(b=>URL.createObjectURL(new Blob([b],{type:'audio/mpeg'})));
+async function setMusic(rel){const turn=++musicTurn;let own='';
+ try{if(rel)own=await blobUrl(rel)}catch(e){rel=null}
+ const src=own||await defaultTrack();if(turn!==musicTurn)return URL.revokeObjectURL(own);
+ const old=musicUrl;musicUrl=own;if(bgm.src!==src)bgm.src=src;URL.revokeObjectURL(old);
+ q('#track').textContent=rel?rel.split('/')[1]:'get away (Slowed) — default';music()}
 let wallUrl='';
 async function setWall(rel){URL.revokeObjectURL(wallUrl);wallUrl='';const w=q('#wall');w.style.backgroundImage='';if(!rel)return;
  try{wallUrl=await blobUrl(rel);const veil='color-mix(in srgb,var(--bg) 45%,transparent)';w.style.backgroundImage=`linear-gradient(${veil},${veil}),url(${wallUrl})`}catch(e){console.warn(e)}}
@@ -174,24 +181,59 @@ q('#exp').onclick=async()=>{const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<
  const page=`<!doctype html><meta charset="utf-8"><title>Orion capture</title><h1 contenteditable>Capture by ${esc(user)}</h1><img src="${feed.toDataURL()}"><p contenteditable>Write your analysis here.</p>`;
  try{q('#sstat').textContent='Saved Orion/'+await importFile('captures',new Blob([page]),'capture.html')}catch(e){q('#sstat').textContent=String(e)}};
 
-/* finding hosts */
+/* finding stream hosts */
 qa('.find').forEach(b=>b.onclick=async()=>{const p=b.dataset.to,box=q('#'+p+'found');box.textContent='Looking…';
  try{const list=await invoke('discover');box.textContent=list.length?'':'Nobody found. Type the address shown on the host.';list.forEach(([name,addr])=>{const x=document.createElement('button');x.textContent=name+' · '+addr;x.onclick=()=>q('#'+p+'addr').value=addr;box.append(x)})}catch(e){box.textContent=String(e)}});
 
+/* people: every device has a signed ID, and you accept a person once */
+let people={},chatPeer=null,aiPeer=null,links={},asked=[];
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e};
+function confirmPerson(id,name,status,how){return new Promise(done=>{const m=q('#trust'),bad=status==='clash';m.classList.toggle('warn',bad);
+ q('#ttitle').textContent=bad?`⚠ Another device is using “${name}”`:`Accept ${name}?`;
+ q('#ttext').textContent=bad?`You already accepted someone called ${name} with a different ID. This may not be them.`:how+' Check that this ID matches the one on their screen.';
+ q('#tid').textContent=id;const y=q('#tyes'),n=q('#tno');y.textContent=bad?'Accept as a different person':'Accept';n.textContent=bad?'Block for now':'Cancel';y.className=bad?'':'p';n.className=bad?'p':'';m.hidden=false;
+ y.onclick=async()=>{m.hidden=true;try{await invoke('set_person',{id,name});people[id]=name;showPeople();done(true)}catch(e){fail('chat',e);done(false)}};
+ n.onclick=()=>{m.hidden=true;done(false)}})}
+function showPeople(){const f=q('#friends'),t=q('#trusted'),ids=Object.keys(people);f.textContent='';t.textContent='';
+ const label=id=>people[id]+(ids.filter(i=>people[i]===people[id]).length>1?' · '+id.slice(-4):'');
+ if(!ids.length){f.append(el('span','Nobody accepted yet.','mut'));t.append(el('p','None yet.','mut'))}
+ ids.forEach(id=>{const b=el('button','✓ '+label(id),id===chatPeer?'on':'');b.onclick=()=>{if(!links[id])return msg('chat',`Find ${people[id]} and connect again with their current code.`);chatPeer=id;showPeople()};f.append(b);
+  const r=el('div',undefined,'person'),d=el('div',people[id]),x=el('button','Remove');d.append(el('small',id));r.append(d,x);t.append(r);
+  x.onclick=async()=>{await invoke('set_person',{id,name:null});delete people[id];delete links[id];if(chatPeer===id)chatPeer=null;if(aiPeer===id){aiPeer=null;q('#lstat').textContent='Not linked'}showPeople()}})}
+/* connect: prove who they are, accept if new, remember how to reach them */
+async function connect(p,via,target){const code=q('#'+p+'code').value.trim(),box=q('#'+p+'list');
+ const say=t=>{box.textContent='';box.append(el('span',t,'mut'))};
+ if(!/^\d{6}$/.test(code))return say('Type the six-digit code shown on their device first.');
+ if(!target)return say('Enter their address.');say('Checking who that is…');
+ try{const r=await invoke('peer_hello',{via,target,code});
+  if(r.status!=='known'&&!await confirmPerson(r.id,r.name,r.status,via==='bt'?'Found over Bluetooth.':'Found on the hotspot.'))return say('Not connected.');
+  links[r.id]={via,target,code};say(`Connected to ${r.name} over ${via==='bt'?'Bluetooth':'hotspot'}.`);
+  if(p==='c'){chatPeer=r.id;showPeople()}else{aiPeer=r.id;q('#lstat').textContent=`Linked to ${r.name} · ${r.id}`}}
+ catch(e){say(String(e))}}
+async function search(p){const box=q('#'+p+'list'),btn=q('#'+p+'find');btn.disabled=true;box.textContent='';box.append(el('span',S.mobile?'Searching the hotspot…':'Searching Bluetooth and hotspot…','mut'));
+ const jobs=[invoke('discover').then(l=>l.map(([name,target])=>({name,target,via:'hot'})))];
+ if(!S.mobile)jobs.push(invoke('bt_scan').then(l=>l.map(([target,name])=>({name,target,via:'bt'}))));
+ const res=await Promise.allSettled(jobs),found=res.flatMap(r=>r.value||[]);btn.disabled=false;box.textContent='';
+ res.filter(r=>r.status==='rejected').forEach(r=>box.append(el('p',String(r.reason),'mut')));
+ if(!found.length)box.append(el('span','Nobody found. Ask them to tap Be visible, or type their address.','mut'));
+ found.forEach(f=>{const r=el('div',undefined,'person'),d=el('div',f.name),b=el('button','Connect');d.append(el('small',f.via==='bt'?'Bluetooth':'Hotspot · '+f.target));r.append(d,b);b.onclick=()=>connect(p,f.via,f.target);box.append(r)})}
+['c','r'].forEach(p=>{q('#'+p+'find').onclick=()=>search(p);q('#'+p+'go').onclick=()=>connect(p,'hot',q('#'+p+'addr').value.trim())});
+
 /* remote AI and chat */
-function deliver(via,p,op,text){const code=q('#'+p+'code').value.trim();if(!code)throw new Error('Enter the code shown on the other device.');
- if(q('#'+via).value==='bt')return invoke('bluetooth_send',{code,op,text});
- const addr=q('#'+p+'addr').value.trim();if(!addr)throw new Error('Enter or find the other device\u2019s address.');return invoke('send',{addr,code,op,text})}
-q('#rvia').onchange=()=>q('#rnet').hidden=q('#rvia').value==='bt';
-q('#att').onclick=()=>q('#file').click();
-q('#file').onchange=async e=>{const files=[...e.target.files];e.target.value='';const addr=q('#caddr').value.trim(),code=q('#ccode').value.trim();
- if(!addr||!code)return msg('chat','Files travel over the hotspot: enter their address and code first.');
- for(const f of files){const d=msg('chat','📄 '+f.name+' — sending…',true).lastChild;try{const rel=await importFile('chat',f);await invoke('send_file',{addr,code,rel});d.textContent=`📄 ${f.name} — sent (${(f.size/1048576).toFixed(2)} MB)`}catch(x){d.textContent=`📄 ${f.name} — ${x}`}}};
+function deliver(id,op,text){const l=links[id];return invoke('send',{...l,to:id,op,text})}
+q('#att').onclick=()=>chatPeer&&links[chatPeer]?.via==='hot'?q('#file').click():msg('chat','Files travel over the hotspot: connect to someone over hotspot first.');
+q('#file').onchange=async e=>{const files=[...e.target.files];e.target.value='';const id=chatPeer,l=links[id];if(!l||l.via!=='hot')return;
+ for(const f of files){const d=msg('chat','📄 '+f.name+' — sending…',true).lastChild;try{const rel=await importFile('chat',f);await invoke('send_file',{addr:l.target,code:l.code,to:id,rel});d.textContent=`📄 ${f.name} — sent (${(f.size/1048576).toFixed(2)} MB)`}catch(x){d.textContent=`📄 ${f.name} — ${x}`}}};
 qa('form[data-f]').forEach(f=>f.onsubmit=async e=>{e.preventDefault();const i=f.querySelector('input'),t=i.value.trim(),k=f.dataset.f;if(!t)return;
- if(k==='ai'){if(!busy){i.value='';ask(t)}return}i.value='';msg(k,t,true);
- try{if(k==='chat')await deliver('cvia','c','chat',t);else{const d=msg('remote','Waiting for the host\u2019s AI…',false,'Host AI').lastChild;try{d.textContent=(await deliver('rvia','r','ask',t)).text}catch(x){d.textContent=String(x.message||x)}}}catch(x){fail(k,x)}});
+ if(k==='ai'){if(!busy){i.value='';ask(t)}return}
+ const id=k==='chat'?chatPeer:aiPeer;if(!id||!links[id])return msg(k,k==='chat'?'Pick a person first: tap Find people.':'Scan and connect to a host first.');
+ i.value='';msg(k,t,true);
+ if(k==='chat'){try{await deliver(id,'chat',t)}catch(x){fail(k,x)}return}
+ const d=msg('remote','Waiting for the host\u2019s AI…',false,'AI on '+people[id]).lastChild;try{d.textContent=(await deliver(id,'ask',t)).text}catch(x){d.textContent=String(x)}});
 listen('net',async e=>{const p=e.payload;
- if(p.kind==='chat'){msg('chat',p.text,false,p.from);if(p.reply&&p.peer!=='bluetooth'){q('#caddr').value=p.peer+':'+p.reply.port;q('#ccode').value=p.reply.code;q('#cvia').value='hot'}}
+ if(p.kind==='chat'){msg('chat',p.text,false,p.from);if(p.reply&&p.peer!=='bluetooth'){links[p.id]={via:'hot',target:p.peer+':'+p.reply.port,code:p.reply.code};chatPeer=p.id;showPeople()}}
+ else if(p.kind==='request'){if(asked.includes(p.id)||!q('#trust').hidden)return;asked.push(p.id);
+  if(await confirmPerson(p.id,p.from,p.status,'They are trying to send you something.'))msg('chat',`Accepted ${p.from}. Ask them to send it again.`);else setTimeout(()=>asked=asked.filter(x=>x!==p.id),60000)}
  else if(p.kind==='file'){const d=msg('chat',`📄 ${p.name} (saved in Orion/received)`,false,p.from);if((MIME[ext(p.name)]||'').startsWith('image/')){try{const img=new Image();img.src=await blobUrl('received/'+p.name);d.append(img)}catch(x){console.warn(x)}}}
  else if(p.kind==='ask')msg('chat','asked your AI: '+p.text,false,p.from)});
 
@@ -215,7 +257,7 @@ function models(){const s=S.settings,L=q('#mlist'),by=id=>S.catalog.find(m=>m.id
 const errors={};
 async function download(id){got[id]={have:0,total:0};delete errors[id];models();try{await invoke('download_model',{id})}catch(e){errors[id]=String(e)}delete got[id];refresh()}
 listen('download',e=>{const p=e.payload;if(got[p.id]!==undefined){got[p.id]=p;models()}});
-async function refresh(){S=await invoke('state');q('#tree').textContent='Orion/\n'+S.tree.map(d=>'  '+d.dir+'/'+d.files.map(n=>'\n    '+n).join('')).join('\n')+'\n  settings.json';q('#root').textContent=S.root;models()}
+async function refresh(){S=await invoke('state');people=S.people;qa('.myid').forEach(x=>x.textContent=S.id);showPeople();q('#tree').textContent='Orion/\n'+S.tree.map(d=>'  '+d.dir+'/'+d.files.map(n=>'\n    '+n).join('')).join('\n')+'\n  settings.json';q('#root').textContent=S.root;models()}
 q('#net').onchange=async e=>{await save({internet:e.target.checked});models()};
 q('#choose').onchange=async e=>{await save({choose:e.target.checked});models()};
 q('#idle').addEventListener('change',e=>save({idle:+e.target.value}));
@@ -242,10 +284,26 @@ T.g=empty();spawn();draw();
 
 
 
+/* local account: the backend refuses every other command until this succeeds */
+function signIn(registered){return new Promise(done=>{const box=q('#auth'),behind=['header','main','nav'].map(s=>q(s));let mode=registered?'in':'up';
+ const show=m=>{mode=m;const up=m==='up';q('#atitle').textContent=up?'Create your account':'Welcome back';q('#ahint').textContent=up?'Stored only on this device. There is no password recovery.':'Sign in to open Orion.';
+  q('#ago').textContent=up?'Register':'Sign in';q('#apass2').hidden=!up;q('#aerr').textContent='';qa('#atabs button').forEach(b=>b.classList.toggle('on',b.dataset.m===m))};
+ qa('#atabs button').forEach(b=>b.onclick=()=>{const m=b.dataset.m;if(m==='up'&&registered){show('in');q('#aerr').textContent='This device already has an account.'}else if(m==='in'&&!registered){show('up');q('#aerr').textContent='No account yet. Register first.'}else show(m)});
+ q('#asee').onclick=()=>{const see=q('#apass').type==='password';q('#apass').type=q('#apass2').type=see?'text':'password';q('#asee').textContent=see?'Hide':'Show'};
+ behind.forEach(x=>x.inert=true);box.hidden=false;show(mode);
+ q('#aform').onsubmit=async e=>{e.preventDefault();const username=q('#auser').value.trim(),password=q('#apass').value,err=q('#aerr'),b=q('#ago');
+  if(!username||!password)return err.textContent='Enter a username and password.';
+  if(mode==='up'&&password!==q('#apass2').value)return err.textContent='The passwords do not match.';
+  b.disabled=true;err.textContent='Checking…';
+  try{await invoke(mode==='up'?'register':'login',{username,password});q('#aform').reset();box.hidden=true;behind.forEach(x=>x.inert=false);done()}
+  catch(x){err.textContent=String(x)}b.disabled=false}})}
+q('#logout').onclick=async()=>{await invoke('logout');location.reload()};
+
 (async()=>{T.g=empty();spawn();draw();boot();mark(0);
+ bgm.volume=.45;setMusic(null).catch(e=>console.warn(e));
+ const a=await invoke('auth_state');theme(a.theme);if(!a.signedIn)await signIn(a.registered);
  await refresh();const s=S.settings;
  q('#name').value=s.username;setName(s.username);q('#net').checked=s.internet;q('#choose').checked=s.choose;q('#idle').value=String(s.idle);q('#vol').value=bgm.volume=s.volume;
  theme(s.theme);showAccess(S.access);setWall(s.background);setMusic(s.music);
- if(S.mobile){['#rvia','#cvia'].forEach(v=>{q(v).value='hot';q(v).querySelector('[value=bt]').remove()});q('#tform').parentElement.hidden=true}
- q('#rnet').hidden=q('#rvia').value==='bt';
+ if(S.mobile)q('#tform').parentElement.hidden=true;
  msg('ai','Hello '+user+'. Ask me something, or tap Grant access for voice, vision and the terminal.')})();

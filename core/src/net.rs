@@ -1,7 +1,10 @@
 //! Hotspot networking: one TCP port on the host, UDP broadcast to find it.
 //! Each request is one JSON line, optionally followed by `size` raw bytes.
-//! Every request carries the host's six-digit pairing code.
+//! Every request carries the host's six-digit pairing code. Chat, files and AI
+//! questions are also signed; chat and files need the sender to be accepted.
+use crate::identity::Identity;
 use crate::sandbox::Sandbox;
+use sha2::{Digest, Sha256};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use std::future::Future;
@@ -32,6 +35,7 @@ pub struct HostConfig {
     pub ask: AskFn,
     pub events: EventFn,
     pub frames: broadcast::Sender<Frame>,
+    pub identity: Arc<Identity>,
 }
 
 /// Running host; dropping it closes the port and all connections.
@@ -51,10 +55,9 @@ struct Guard {
     since: Mutex<Instant>,
 }
 
-pub async fn host(cfg: HostConfig, port: u16, discovery: Option<u16>) -> Result<Host> {
+pub async fn host(cfg: Arc<HostConfig>, port: u16, discovery: Option<u16>) -> Result<Host> {
     let listener = TcpListener::bind(("0.0.0.0", port)).await?;
     let port = listener.local_addr()?.port();
-    let cfg = Arc::new(cfg);
     let guard = Arc::new(Guard { bad: AtomicU32::new(0), since: Mutex::new(Instant::now()) });
     let mut tasks = Vec::new();
     if let Some(dp) = discovery {
@@ -118,29 +121,22 @@ async fn serve(s: TcpStream, peer: SocketAddr, cfg: Arc<HostConfig>, guard: Arc<
         tokio::time::sleep(Duration::from_millis(500)).await;
         return write_line(&mut w, &json!({"error": "wrong pairing code"})).await;
     }
-    let from: String = req["from"].as_str().unwrap_or("Guest").chars().take(32).collect();
-    let text: String = req["text"].as_str().unwrap_or("").chars().take(4000).collect();
+    let from = sender_name(&req);
     match req["op"].as_str() {
-        Some("hello") => write_line(&mut w, &json!({"name": cfg.name})).await?,
-        Some("chat") => {
-            (cfg.events)(json!({"kind":"chat","from":from,"text":text,"peer":peer.ip().to_string(),"reply":req["reply"]}));
-            write_line(&mut w, &json!({"ok":true})).await?;
-        }
-        Some("ask") => {
-            let out = match (cfg.ask)(from, text).await {
-                Ok(t) => json!({"text": t}),
-                Err(e) => json!({"error": e.to_string()}),
-            };
-            write_line(&mut w, &out).await?;
-        }
         Some("file") => {
             let size = req["size"].as_u64().filter(|n| *n <= MAX_FILE).ok_or_else(|| anyhow!("bad size"))?;
+            let mut body = (&mut r).take(size);
+            if let Err(e) = admit(&cfg, &req, true) {
+                // drain first so the sender can read the reason
+                tokio::io::copy(&mut body, &mut tokio::io::sink()).await?;
+                return write_line(&mut w, &json!({"error": e.to_string()})).await;
+            }
             let path = cfg.sandbox.new_file("received", req["name"].as_str().unwrap_or("file"))?;
             let mut f = tokio::fs::File::create_new(&path).await?;
-            let mut left = (&mut r).take(size);
-            let copied = tokio::io::copy(&mut left, &mut f).await;
+            let copied = tokio::io::copy(&mut body, &mut f).await;
             f.flush().await?;
-            if !matches!(copied, Ok(n) if n == size) {
+            drop(f);
+            if !matches!(copied, Ok(n) if n == size) || req["sha"].as_str() != Some(file_hash(&path).await?.as_str()) {
                 let _ = std::fs::remove_file(&path);
                 bail!("file transfer interrupted");
             }
@@ -163,9 +159,70 @@ async fn serve(s: TcpStream, peer: SocketAddr, cfg: Arc<HostConfig>, guard: Arc<
                 }
             }
         }
-        _ => write_line(&mut w, &json!({"error":"unknown request"})).await?,
+        _ => {
+            let out = respond(&cfg, &req, &peer.ip().to_string()).await;
+            write_line(&mut w, &out).await?;
+        }
     }
     Ok(())
+}
+
+fn sender_name(req: &Value) -> String {
+    req["from"].as_str().unwrap_or("Guest").chars().take(32).collect()
+}
+
+/// Check the signature, and for chat and files that the owner accepted the sender.
+/// A stranger raises a "request" event so the owner can decide.
+fn admit(cfg: &HostConfig, req: &Value, must_be_accepted: bool) -> Result<String> {
+    let id = cfg.identity.verify_request(req)?;
+    if must_be_accepted && !cfg.identity.accepted(&id) {
+        let from = sender_name(req);
+        let status = cfg.identity.status(&id, &from);
+        (cfg.events)(json!({"kind":"request","from":from,"id":id,"status":status}));
+        bail!("Not delivered: they need to accept you first. Send again after they do.");
+    }
+    Ok(id)
+}
+
+/// The one-line requests, shared by hotspot and Bluetooth. The caller has
+/// already checked the pairing code.
+pub async fn respond(cfg: &HostConfig, req: &Value, peer: &str) -> Value {
+    let from = sender_name(req);
+    let text: String = req["text"].as_str().unwrap_or("").chars().take(4000).collect();
+    let out: Result<Value> = async {
+        match req["op"].as_str() {
+            Some("hello") => {
+                let nonce: String = req["nonce"].as_str().unwrap_or("").chars().take(64).collect();
+                Ok(cfg.identity.hello(&cfg.name, &nonce))
+            }
+            Some("chat") => {
+                let id = admit(cfg, req, true)?;
+                (cfg.events)(json!({"kind":"chat","from":from,"id":id,"text":text,"peer":peer,"reply":req["reply"]}));
+                Ok(json!({"ok":true}))
+            }
+            Some("ask") => {
+                let id = admit(cfg, req, false)?;
+                let who = format!("{from} ({})", &id[id.len() - 4..]);
+                Ok(json!({"text": (cfg.ask)(who, text).await?}))
+            }
+            _ => bail!("unknown request"),
+        }
+    }
+    .await;
+    out.unwrap_or_else(|e| json!({"error": e.to_string()}))
+}
+
+async fn file_hash(path: &std::path::Path) -> Result<String> {
+    let mut f = tokio::fs::File::open(path).await?;
+    let mut hash = Sha256::new();
+    let mut buf = vec![0; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf).await?;
+        if n == 0 {
+            return Ok(crate::identity::hex(&hash.finalize()));
+        }
+        hash.update(&buf[..n]);
+    }
 }
 
 async fn connect(addr: &str) -> Result<TcpStream> {
@@ -187,12 +244,14 @@ pub async fn request(addr: &str, req: Value) -> Result<Value> {
     check(timeout(Duration::from_secs(600), read_line(&mut BufReader::new(r))).await??)
 }
 
-pub async fn send_file(addr: &str, code: &str, from: &str, path: &std::path::Path) -> Result<()> {
+pub async fn send_file(identity: &Identity, to: &str, addr: &str, code: &str, from: &str, path: &std::path::Path) -> Result<()> {
     let mut f = tokio::fs::File::open(path).await?;
     let size = f.metadata().await?.len();
     let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let mut req = json!({"op":"file","code":code,"from":from,"name":name,"size":size,"sha":file_hash(path).await?});
+    identity.sign_request(&mut req, to);
     let (r, mut w) = connect(addr).await?.into_split();
-    write_line(&mut w, &json!({"op":"file","code":code,"from":from,"name":name,"size":size})).await?;
+    write_line(&mut w, &req).await?;
     let sent = tokio::io::copy(&mut f, &mut w).await;
     let reply = timeout(Duration::from_secs(30), read_line(&mut BufReader::new(r))).await??;
     check(reply)?;
@@ -239,27 +298,49 @@ mod tests {
 
     #[tokio::test]
     async fn chat_ask_file_stream() {
-        let t = std::env::temp_dir().join(format!("orion-net-{}", std::process::id()));
-        let sandbox = Sandbox::open(&t).unwrap();
+        let root = std::env::temp_dir().join(format!("orion-net-{}", crate::token()));
+        let sandbox = Sandbox::open(root.join("host")).unwrap();
+        let mine = Sandbox::open(root.join("guest")).unwrap();
+        let host_id = Arc::new(Identity::load_or_create(&sandbox).unwrap());
+        let me = Identity::load_or_create(&mine).unwrap();
         let (frames, _) = broadcast::channel(4);
-        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
         let s2 = seen.clone();
-        let h = host(
-            HostConfig {
-                name: "h".into(), code: "123456".into(), sandbox: sandbox.clone(), frames: frames.clone(),
-                ask: Arc::new(|_, t| Box::pin(async move { Ok(format!("echo {t}")) })),
-                events: Arc::new(move |v| s2.lock().unwrap().push(v)),
-            }, 0, None).await.unwrap();
+        let cfg = Arc::new(HostConfig {
+            name: "h".into(), code: "123456".into(), sandbox: sandbox.clone(), frames: frames.clone(),
+            identity: host_id.clone(),
+            ask: Arc::new(|_, t| Box::pin(async move { Ok(format!("echo {t}")) })),
+            events: Arc::new(move |v| s2.lock().unwrap().push(v)),
+        });
+        let h = host(cfg, 0, None).await.unwrap();
         let a = format!("127.0.0.1:{}", h.port);
         assert!(request(&a, json!({"op":"ask","code":"000000","text":"x"})).await.is_err());
-        let r = request(&a, json!({"op":"ask","code":"123456","text":"hi"})).await.unwrap();
-        assert_eq!(r["text"], "echo hi");
-        request(&a, json!({"op":"chat","code":"123456","from":"b","text":"yo"})).await.unwrap();
-        let src = t.join("chat/pic.bin");
-        std::fs::write(&src, vec![7u8; 300_000]).unwrap();
-        send_file(&a, "123456", "b", &src).await.unwrap();
-        assert_eq!(std::fs::read(t.join("received/pic.bin")).unwrap().len(), 300_000);
-        assert_eq!(seen.lock().unwrap().len(), 2);
+
+        let hello = request(&a, json!({"op":"hello","code":"123456","nonce":"n"})).await.unwrap();
+        let (to, _) = Identity::check_hello(&hello, "n").unwrap();
+        assert_eq!(to, host_id.id());
+        let msg = |op: &str, text: &str| {
+            let mut m = json!({"op":op,"code":"123456","from":"b","text":text});
+            me.sign_request(&mut m, &to);
+            m
+        };
+        // unsigned messages are refused
+        assert!(request(&a, json!({"op":"chat","code":"123456","from":"b","text":"yo"})).await.is_err());
+        assert_eq!(request(&a, msg("ask", "hi")).await.unwrap()["text"], "echo hi");
+
+        let src = mine.root().join("chat/pic.bin");
+        std::fs::write(&src, vec![7u8; 3_000_000]).unwrap();
+        // strangers: nothing delivered, the owner is asked
+        assert!(request(&a, msg("chat", "yo")).await.unwrap_err().to_string().contains("accept"));
+        let e = send_file(&me, &to, &a, "123456", "b", &src).await.unwrap_err();
+        assert!(e.to_string().contains("accept"), "{e}");
+        assert!(sandbox.list("received").unwrap().is_empty());
+        assert_eq!(seen.lock().unwrap().iter().filter(|v| v["kind"] == "request").count(), 2);
+
+        host_id.set_person(&me.id(), Some("b")).unwrap();
+        request(&a, msg("chat", "yo")).await.unwrap();
+        send_file(&me, &to, &a, "123456", "b", &src).await.unwrap();
+        assert_eq!(std::fs::read(sandbox.root().join("received/pic.bin")).unwrap().len(), 3_000_000);
 
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let a2 = a.clone();
@@ -269,6 +350,6 @@ mod tests {
         assert_eq!(rx.recv().await.unwrap(), ("jpeg".to_string(), vec![1, 2, 3]));
         drop(h);
         w.abort();
-        std::fs::remove_dir_all(t).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

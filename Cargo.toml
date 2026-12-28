@@ -5,3 +5,11 @@ resolver = "2"
 [profile.release]
 lto = "thin"
 strip = true
+
+# password hashing is very slow unoptimised (debug APKs)
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.curve25519-dalek]
+opt-level = 3

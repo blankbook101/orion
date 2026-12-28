@@ -1,5 +1,5 @@
 use base64::Engine as _;
-use orion_core::{engine::Engine, models, net, sandbox::Sandbox};
+use orion_core::{auth, engine::Engine, identity::{self, Identity}, models, net, sandbox::Sandbox};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -67,11 +67,17 @@ struct App {
     downloading: AtomicBool,
     tts: Mutex<Option<std::process::Child>>,
     tray: AtomicBool,
+    signed_in: AtomicBool,
+    identity: Mutex<Option<Arc<Identity>>>,
 }
 
 type S<'a> = State<'a, Arc<App>>;
 
 impl App {
+    fn me(&self) -> Res<Arc<Identity>> {
+        self.identity.lock().unwrap().clone().ok_or_else(|| "Sign in first.".to_string())
+    }
+
     fn settings(&self) -> Settings {
         self.settings.lock().unwrap().clone()
     }
@@ -178,6 +184,8 @@ fn state(app: S<'_>) -> Value {
         "ram": ram, "budget": models::budget_gb(ram, MOBILE), "cpus": cpus,
         "catalog": catalog, "fits": fits, "installed": app.installed(),
         "root": app.sb.root().display().to_string(), "tree": tree,
+        "id": app.me().map(|m| m.id()).unwrap_or_default(),
+        "people": app.me().map(|m| m.people()).unwrap_or_default(),
     })
 }
 
@@ -200,6 +208,81 @@ fn save_settings(app: S<'_>, patch: Value) -> Res<()> {
         s.always = always;
         s.username = s.username.chars().take(32).collect();
     })?;
+    Ok(())
+}
+
+// ---------- local account ----------
+
+/// Files the UI and terminal may never read, whatever the path looks like.
+fn secret(p: &std::path::Path) -> bool {
+    p.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| ["cli.json", auth::FILE, identity::KEY_FILE, identity::PEOPLE_FILE].iter().any(|s| n.eq_ignore_ascii_case(s)))
+}
+
+fn open_session(app: &App) -> Res<()> {
+    let me = Identity::load_or_create(&app.sb).map_err(err)?;
+    *app.identity.lock().unwrap() = Some(Arc::new(me));
+    app.signed_in.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+#[tauri::command]
+fn auth_state(app: S<'_>) -> Value {
+    json!({
+        "registered": auth::registered(&app.sb),
+        "signedIn": app.signed_in.load(Ordering::SeqCst),
+        "theme": app.settings().theme,
+    })
+}
+
+#[tauri::command]
+async fn register(app: S<'_>, username: String, password: String) -> Res<()> {
+    if auth::registered(&app.sb) {
+        return Err("An account already exists on this device.".into());
+    }
+    // a new account never inherits an old ID or old contacts
+    Identity::reset(&app.sb).map_err(err)?;
+    let sb = app.sb.clone();
+    let name = tokio::task::spawn_blocking(move || auth::register(&sb, &username, &password))
+        .await
+        .map_err(err)?
+        .map_err(err)?;
+    app.update(|s| s.username = name)?;
+    open_session(&app)?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn login(app: S<'_>, username: String, password: String) -> Res<()> {
+    let sb = app.sb.clone();
+    let r = tokio::task::spawn_blocking(move || auth::login(&sb, &username, &password))
+        .await
+        .map_err(err)?;
+    if let Err(e) = r {
+        // slows down guessing at the keyboard
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        return Err(err(e));
+    }
+    open_session(&app)?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn logout(app: S<'_>) -> Res<()> {
+    app.signed_in.store(false, Ordering::SeqCst);
+    app.identity.lock().unwrap().take();
+    app.hosting.lock().await.take();
+    if let Some(t) = app.watching.lock().unwrap().take() {
+        t.abort();
+    }
+    app.cancel.store(true, Ordering::Relaxed);
+    app.history.lock().unwrap().clear();
+    *app.temp_until.lock().unwrap() = None;
+    if let Some(mut c) = app.tts.lock().unwrap().take() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
     Ok(())
 }
 
@@ -285,6 +368,9 @@ ls [folder] | cat <file> | models | use <model-id>\n\
 theme wo|bo|wg|bg | name <new name> | status | revoke";
 
 async fn exec(handle: &AppHandle, app: &Arc<App>, line: &str) -> String {
+    if !app.signed_in.load(Ordering::SeqCst) {
+        return "locked: sign in to Orion first".into();
+    }
     if app.access().is_empty() {
         return "denied: grant access first".into();
     }
@@ -304,7 +390,7 @@ async fn exec(handle: &AppHandle, app: &Arc<App>, line: &str) -> String {
         "cat" => match app.sb.resolve(rel) {
             Err(e) => err(e),
             Ok(p) => {
-                let text = [".json", ".txt", ".md", ".html"].iter().any(|e| rel.ends_with(e)) && rel != "cli.json";
+                let text = [".json", ".txt", ".md", ".html"].iter().any(|e| rel.ends_with(e)) && !secret(&p);
                 match std::fs::metadata(&p) {
                     Ok(m) if text && m.is_file() && m.len() < 20_000 => std::fs::read_to_string(p).unwrap_or_else(err),
                     _ => "no readable file there".into(),
@@ -442,10 +528,10 @@ fn import_file(app: S<'_>, request: tauri::ipc::Request<'_>) -> Res<String> {
 
 #[tauri::command]
 fn read_file(app: S<'_>, rel: String) -> Res<tauri::ipc::Response> {
-    if rel == "cli.json" {
+    let p = app.sb.resolve(&rel).map_err(err)?;
+    if secret(&p) {
         return Err("blocked".into());
     }
-    let p = app.sb.resolve(&rel).map_err(err)?;
     if std::fs::metadata(&p).map_err(err)?.len() > 64 * 1024 * 1024 {
         return Err("file is too large to preview".into());
     }
@@ -484,14 +570,14 @@ async fn host_start(handle: AppHandle, app: S<'_>) -> Res<Value> {
             a.answer(None, text, false).await.map_err(anyhow::Error::msg)
         })
     });
-    let cfg = net::HostConfig {
+    let cfg = Arc::new(net::HostConfig {
         name: name.clone(), code: code.clone(), sandbox: app.sb.clone(),
-        ask: ask.clone(), events: events.clone(), frames: app.frames.clone(),
-    };
-    let host = net::host(cfg, net::PORT, Some(net::DISCOVERY_PORT)).await.map_err(err)?;
+        ask, events, frames: app.frames.clone(), identity: app.me()?,
+    });
+    let host = net::host(cfg.clone(), net::PORT, Some(net::DISCOVERY_PORT)).await.map_err(err)?;
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let (ble, ble_status) = match orion_core::ble::host(format!("Orion-{name}"), code.clone(), ask, events).await {
+    let (ble, ble_status) = match orion_core::ble::host(format!("Orion-{name}"), cfg).await {
         Ok(t) => (Some(t), "on".to_string()),
         Err(e) => {
             eprintln!("Bluetooth host: {e}");
@@ -534,26 +620,68 @@ async fn discover() -> Res<Vec<(String, String)>> {
     net::discover().await.map_err(err)
 }
 
-/// chat, ask or hello to another device over the hotspot.
-#[tauri::command]
-async fn send(app: S<'_>, addr: String, code: String, op: String, text: String) -> Res<Value> {
-    if !["hello", "chat", "ask"].contains(&op.as_str()) {
-        return Err("unknown request".into());
+/// One request over the chosen link. `target` is an address or a Bluetooth device.
+async fn over(via: &str, target: &str, req: Value) -> Res<Value> {
+    match via {
+        "hot" => net::request(target, req).await.map_err(err),
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        "bt" => orion_core::ble::request(target, req).await.map_err(err),
+        _ => Err("Bluetooth is not available on phones in this build. Use the hotspot.".into()),
     }
-    let reply = app.hosting.lock().await.as_ref().map(|h| json!({"port": h.info["port"], "code": h.info["code"]}));
-    let from = app.settings().username;
-    let mut req = json!({"op": op, "code": code, "from": from, "text": text});
-    // only a chat carries our own code, so the other side can answer
-    if op == "chat" {
-        req["reply"] = json!(reply);
-    }
-    net::request(&addr, req).await.map_err(err)
 }
 
 #[tauri::command]
-async fn send_file(app: S<'_>, addr: String, code: String, rel: String) -> Res<()> {
+async fn bt_scan() -> Res<Vec<(String, String)>> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    return orion_core::ble::scan().await.map_err(err);
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    Ok(Vec::new())
+}
+
+/// Ask another device who it is and have it prove it.
+#[tauri::command]
+async fn peer_hello(app: S<'_>, via: String, target: String, code: String) -> Res<Value> {
+    let nonce = orion_core::token();
+    let reply = over(&via, &target, json!({"op": "hello", "code": code, "nonce": nonce})).await?;
+    let (id, name) = Identity::check_hello(&reply, &nonce).map_err(err)?;
+    let status = app.me()?.status(&id, &name);
+    Ok(json!({"id": id, "name": name, "status": status}))
+}
+
+/// Accept a person (`name` set) or remove them.
+#[tauri::command]
+fn set_person(app: S<'_>, id: String, name: Option<String>) -> Res<()> {
+    app.me()?.set_person(&id, name.as_deref()).map_err(err)
+}
+
+/// chat or ask, signed and addressed to one accepted person.
+#[tauri::command]
+async fn send(app: S<'_>, via: String, target: String, code: String, to: String, op: String, text: String) -> Res<Value> {
+    if !["chat", "ask"].contains(&op.as_str()) {
+        return Err("unknown request".into());
+    }
+    let me = app.me()?;
+    if !me.accepted(&to) {
+        return Err("Accept this person first.".into());
+    }
+    let reply = app.hosting.lock().await.as_ref().map(|h| json!({"port": h.info["port"], "code": h.info["code"]}));
+    let mut req = json!({"op": op, "code": code, "from": app.settings().username, "text": text});
+    // only a hotspot chat carries our own code, so the other side can answer
+    if op == "chat" && via == "hot" {
+        req["reply"] = json!(reply);
+    }
+    me.sign_request(&mut req, &to);
+    over(&via, &target, req).await
+}
+
+#[tauri::command]
+async fn send_file(app: S<'_>, addr: String, code: String, to: String, rel: String) -> Res<()> {
+    let me = app.me()?;
+    if !me.accepted(&to) || !rel.starts_with("chat/") {
+        return Err("Accept this person first.".into());
+    }
     let p = app.sb.resolve(&rel).map_err(err)?;
-    net::send_file(&addr, &code, &app.settings().username, &p).await.map_err(err)
+    net::send_file(&me, &to, &addr, &code, &app.settings().username, &p).await.map_err(err)
 }
 
 #[tauri::command]
@@ -576,20 +704,6 @@ fn watch_start(handle: AppHandle, app: S<'_>, addr: String, code: String) {
 fn watch_stop(app: S<'_>) {
     if let Some(t) = app.watching.lock().unwrap().take() {
         t.abort();
-    }
-}
-
-#[tauri::command]
-async fn bluetooth_send(app: S<'_>, code: String, op: String, text: String) -> Res<Value> {
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        let req = json!({"op": op, "code": code, "from": app.settings().username, "text": text});
-        orion_core::ble::request(req).await.map_err(err)
-    }
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    {
-        let _ = (app, code, op, text);
-        Err("Bluetooth is not available on phones in this build. Use the hotspot.".into())
     }
 }
 
@@ -714,6 +828,8 @@ pub fn run() {
                 downloading: Default::default(),
                 tts: Default::default(),
                 tray: Default::default(),
+                signed_in: Default::default(),
+                identity: Default::default(),
             });
             app.manage(state.clone());
             stop_cli(&state);
@@ -747,11 +863,22 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler({
+            let handler: Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync> = Box::new(tauri::generate_handler![
             state, save_settings, set_access, term, ask, download_model, cancel_download, delete_model,
             import_file, read_file, host_start, host_stop, push_frame, stats, discover, send, send_file,
-            watch_start, watch_stop, bluetooth_send, speak
-        ])
+            watch_start, watch_stop, bt_scan, peer_hello, set_person, speak, auth_state, register, login, logout
+        ]);
+            move |invoke| {
+                let open = ["auth_state", "register", "login"].contains(&invoke.message.command());
+                let signed_in = invoke.message.webview_ref().state::<Arc<App>>().signed_in.load(Ordering::SeqCst);
+                if !open && !signed_in {
+                    invoke.resolver.reject("Sign in first.");
+                    return true;
+                }
+                handler(invoke)
+            }
+        })
         .run(tauri::generate_context!())
         .expect("Orion failed to start");
 }

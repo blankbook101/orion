@@ -1,4 +1,6 @@
+pub mod auth;
 pub mod engine;
+pub mod identity;
 pub mod models;
 pub mod net;
 pub mod sandbox;

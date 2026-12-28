@@ -1,6 +1,7 @@
 //! Desktop Bluetooth LE text link (remote AI and chat). Messages are JSON
 //! lines split into small chunks. Not available on Android/iOS in this build.
-use crate::net::{AskFn, EventFn};
+use crate::net::{respond, HostConfig};
+use std::sync::Arc;
 use anyhow::{anyhow, bail, Result};
 use ble_peripheral_rust::{
     gatt::{
@@ -23,7 +24,7 @@ const RX: Uuid = Uuid::from_u128(0x6f72696f_6e00_4000_8000_000000000002);
 const TX: Uuid = Uuid::from_u128(0x6f72696f_6e00_4000_8000_000000000003);
 const CHUNK: usize = 180;
 
-pub async fn host(name: String, code: String, ask: AskFn, events: EventFn) -> Result<tokio::task::JoinHandle<()>> {
+pub async fn host(name: String, cfg: Arc<HostConfig>) -> Result<tokio::task::JoinHandle<()>> {
     let (tx, mut rx) = tokio::sync::mpsc::channel(64);
     let mut p = Peripheral::new(tx).await.map_err(|e| anyhow!("Bluetooth: {e}"))?;
     let mut tries = 0;
@@ -63,21 +64,13 @@ pub async fn host(name: String, code: String, ask: AskFn, events: EventFn) -> Re
             }
             let msg: Value = serde_json::from_slice(buf).unwrap_or_default();
             buffers.remove(&request.client);
-            let from: String = msg["from"].as_str().unwrap_or("Guest").chars().take(32).collect();
-            let text = msg["text"].as_str().unwrap_or("").to_string();
             let reply = if bad >= 10 {
                 json!({"error":"locked after too many wrong codes; restart hosting"})
-            } else if msg["code"].as_str() != Some(code.as_str()) {
+            } else if msg["code"].as_str() != Some(cfg.code.as_str()) {
                 bad += 1;
                 json!({"error":"wrong pairing code"})
-            } else if msg["op"] == "ask" {
-                match ask(from, text).await {
-                    Ok(t) => json!({"text": t}),
-                    Err(e) => json!({"error": e.to_string()}),
-                }
             } else {
-                events(json!({"kind":"chat","from":from,"text":text,"peer":"bluetooth"}));
-                json!({"ok":true})
+                respond(&cfg, &msg, "bluetooth").await
             };
             for part in format!("{reply}\n").into_bytes().chunks(CHUNK) {
                 if p.update_characteristic(TX, part.to_vec()).await.is_err() {
@@ -89,26 +82,48 @@ pub async fn host(name: String, code: String, ask: AskFn, events: EventFn) -> Re
     }))
 }
 
-/// Connect to the first Orion host in range, send one message, await the reply.
-pub async fn request(req: Value) -> Result<Value> {
+async fn adapter() -> Result<btleplug::platform::Adapter> {
     let manager = btleplug::platform::Manager::new().await?;
-    let adapter = manager.adapters().await?.into_iter().next().ok_or_else(|| anyhow!("no Bluetooth adapter"))?;
+    manager.adapters().await?.into_iter().next().ok_or_else(|| anyhow!("no Bluetooth adapter"))
+}
+
+/// Orion hosts in range as (device, name, peripheral).
+async fn search(stop_at: Option<&str>) -> Result<Vec<(String, String, btleplug::platform::Peripheral)>> {
+    let adapter = adapter().await?;
     adapter.start_scan(ScanFilter { services: vec![SERVICE] }).await?;
-    let mut found = None;
-    for _ in 0..30 {
+    let mut found: Vec<(String, String, btleplug::platform::Peripheral)> = Vec::new();
+    for _ in 0..20 {
         tokio::time::sleep(Duration::from_millis(200)).await;
         for p in adapter.peripherals().await? {
-            if p.properties().await?.is_some_and(|x| x.services.contains(&SERVICE)) {
-                found = Some(p);
-                break;
+            let id = p.id().to_string();
+            let Some(props) = p.properties().await? else { continue };
+            if !props.services.contains(&SERVICE) || found.iter().any(|f| f.0 == id) {
+                continue;
             }
+            let name = props.local_name.unwrap_or_else(|| "Orion device".into());
+            found.push((id, name.trim_start_matches("Orion-").to_string(), p));
         }
-        if found.is_some() {
+        if stop_at.is_some_and(|want| found.iter().any(|f| f.0 == want)) {
             break;
         }
     }
     adapter.stop_scan().await.ok();
-    let p = found.ok_or_else(|| anyhow!("no Orion host found over Bluetooth"))?;
+    Ok(found)
+}
+
+/// Orion hosts in range, for the user to choose from.
+pub async fn scan() -> Result<Vec<(String, String)>> {
+    Ok(search(None).await?.into_iter().map(|f| (f.0, f.1)).collect())
+}
+
+/// Connect to the chosen host, send one message, await the reply.
+pub async fn request(device: &str, req: Value) -> Result<Value> {
+    let p = search(Some(device))
+        .await?
+        .into_iter()
+        .find(|f| f.0 == device)
+        .ok_or_else(|| anyhow!("that device is no longer in range"))?
+        .2;
     p.connect().await?;
     let out = exchange(&p, req).await;
     p.disconnect().await.ok();
