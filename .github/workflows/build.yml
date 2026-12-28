@@ -6,6 +6,7 @@ on:
 
 jobs:
   desktop:
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -34,6 +35,8 @@ jobs:
             target/release/orion-cli*
 
   android:
+    env:
+      LLAMA_LIB_PROFILE: Release
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +44,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
