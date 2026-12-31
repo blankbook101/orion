@@ -20,6 +20,27 @@ pub fn registered(sb: &Sandbox) -> bool {
     sb.resolve(FILE).is_ok_and(|p| p.exists())
 }
 
+const SIGNED_OUT: &str = "signed_out";
+
+/// People stay signed in across restarts and updates until they sign out.
+/// Accounts made by earlier versions have no marker, so they stay signed in too.
+pub fn stays_signed_in(sb: &Sandbox) -> bool {
+    let intact = sb.resolve(FILE).ok().and_then(|p| std::fs::read(p).ok());
+    intact.is_some_and(|b| serde_json::from_slice::<Account>(&b).is_ok())
+        && sb.resolve(SIGNED_OUT).is_ok_and(|p| !p.exists())
+}
+
+/// Remember whether the next start should ask for the password.
+pub fn set_signed_out(sb: &Sandbox, out: bool) -> Result<()> {
+    let p = sb.resolve(SIGNED_OUT)?;
+    if out {
+        std::fs::write(p, b"")?;
+    } else if p.exists() {
+        std::fs::remove_file(p)?;
+    }
+    Ok(())
+}
+
 pub fn register(sb: &Sandbox, username: &str, password: &str) -> Result<String> {
     let username = username.trim();
     if !(2..=32).contains(&username.chars().count()) {
@@ -66,6 +87,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("orion-auth-{}", crate::token()));
         let sb = Sandbox::open(dir.clone()).unwrap();
         assert!(!registered(&sb) && login(&sb, "lemon", "secret1").is_err());
+        assert!(!stays_signed_in(&sb));
         assert!(register(&sb, "Lemon", "123").is_err());
         assert_eq!(register(&sb, " Lemon ", "secret1").unwrap(), "Lemon");
         assert!(registered(&sb));
@@ -75,6 +97,13 @@ mod tests {
         assert!(login(&sb, "Other", "secret1").is_err());
         let stored = std::fs::read_to_string(dir.join(FILE)).unwrap();
         assert!(!stored.contains("secret1") && stored.contains("$argon2id$"));
+        assert!(stays_signed_in(&sb));
+        set_signed_out(&sb, true).unwrap();
+        assert!(!stays_signed_in(&sb));
+        set_signed_out(&sb, false).unwrap();
+        assert!(stays_signed_in(&sb));
+        std::fs::write(dir.join(FILE), "broken").unwrap();
+        assert!(!stays_signed_in(&sb));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

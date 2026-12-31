@@ -3,7 +3,7 @@
 use anyhow::{bail, Result};
 use std::path::{Component, Path, PathBuf};
 
-pub const DIRS: [&str; 6] = ["models", "chat", "received", "music", "backgrounds", "captures"];
+pub const DIRS: [&str; 7] = ["models", "chat", "received", "music", "backgrounds", "captures", "projects"];
 
 #[derive(Clone, Debug)]
 pub struct Sandbox {

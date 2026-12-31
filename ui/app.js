@@ -4,17 +4,17 @@ const {invoke}=window.__TAURI__.core,{listen}=window.__TAURI__.event;
 qa('.lg').forEach(i=>i.src='logo.png');
 let S=null,user='Lemon',access='';
 const fail=(box,e)=>msg(box,String(e.message||e),false,'Orion');
-function msg(box,text,me,who){const d=document.createElement('div');d.className='m'+(me?' me':'');const b=document.createElement('b'),s=document.createElement('span');b.textContent=who||(me?user:'Orion');s.textContent=text;d.append(b,s);const l=q('#'+box);l.append(d);l.scrollTop=l.scrollHeight;return d}
+function msg(box,text,me,who,id){const d=document.createElement('div');d.className='m'+(me?' me':'');const b=document.createElement('b'),s=document.createElement('span');b.textContent=who||(me?user:'Orion');if(id)b.prepend(face(id,18));s.textContent=text;d.append(b,s);const l=q('#'+box);l.append(d);l.scrollTop=l.scrollHeight;return d}
 const save=patch=>{Object.assign(S.settings,patch);return invoke('save_settings',{patch}).catch(e=>console.warn(e))};
 let saveT={};const saveSoon=(k,v)=>{clearTimeout(saveT[k]);saveT[k]=setTimeout(()=>save({[k]:v}),350)};
 
 /* navigation: swipeable slides */
 const NAMES=['ai','stream','remote','chat','play','models','settings'];
-const tabs=[['✦','Orion AI'],['📡','Stream'],['🔗','Remote'],['💬','Chat'],['🎮','Play'],['🧠','Models'],['⚙','Settings']],main=q('#main');
+const tabs=[['✦','Orion AI'],['📟','Project'],['🔗','Remote'],['💬','Chat'],['🎮','Play'],['🧠','Models'],['⚙','Settings']],main=q('#main');
 tabs.forEach(([i,n],k)=>{const b=document.createElement('button');b.innerHTML='<i>'+i+'</i>'+n;b.onclick=()=>go(k);q('#nav').append(b)});
 let page=0;
 function go(k){main.scrollTo({left:k*main.clientWidth,behavior:'smooth'});mark(k)}
-function mark(k){page=k;qa('#nav button').forEach((b,i)=>b.classList.toggle('on',i===k));if(k!==4&&T.run)toggle();if((k===5||k===6)&&S)refresh()}
+function mark(k){page=k;qa('#nav button').forEach((b,i)=>b.classList.toggle('on',i===k));if(k!==4)pauseGame();if((k===5||k===6)&&S)refresh()}
 main.onscroll=()=>{const k=Math.round(main.scrollLeft/main.clientWidth);if(k!==page)mark(k)};
 addEventListener('resize',()=>main.scrollLeft=page*main.clientWidth);
 
@@ -50,7 +50,7 @@ q('#defbg').onclick=()=>{save({background:null});setWall(null)};
 
 /* themes, name */
 const TH={wo:['White & Orange','#fff8f2','#2b1709','#ff6a00','#ffb300','orange'],bo:['Black & Orange','#0c0705','#fff1e6','#ff7411','#ffb12b','orange'],wg:['White & Gold','#fffdf6','#2c2410','#b0830f','#e3bd52','gold'],bg:['Black & Gold','#090805','#f8f0da','#d8b13c','#f6e08f','gold']};
-function theme(k,keep){if(!TH[k])k='wo';document.body.dataset.t=k;qa('.th').forEach(b=>b.classList.toggle('on',b.dataset.k===k));setPalette(TH[k][5]);q('meta[name=theme-color]').content=TH[k][1];L3.gold(TH[k][5]==='gold');if(T.g&&T.p)draw();idleFeed();if(keep&&S)save({theme:k})}
+function theme(k,keep){if(!TH[k])k='wo';document.body.dataset.t=k;qa('.th').forEach(b=>b.classList.toggle('on',b.dataset.k===k));setPalette(TH[k][5]);q('meta[name=theme-color]').content=TH[k][1];L3.gold(TH[k][5]==='gold');draw();idleFeed();projectDraw();if(keep&&S)save({theme:k})}
 Object.entries(TH).forEach(([k,[n,bg,ink,a,a2]])=>{const b=document.createElement('button');b.className='th';b.dataset.k=k;b.style.cssText=`background:${bg};color:${ink}`;b.innerHTML=`<span class="sw" style="background:linear-gradient(90deg,${a},${a2})"></span>${n}`;b.onclick=()=>theme(k,true);q('#themes').append(b)});
 function setName(n){user=(n||'').trim()||'Guest';qa('.uname').forEach(x=>x.textContent=user)}
 q('#name').oninput=e=>{setName(e.target.value);saveSoon('username',user)};
@@ -99,9 +99,9 @@ function ssHint(){q('#sshint').textContent=loading?'WAKING ORION…':playing?'DR
 function ssMode(){const c=q('#ss').classList;c.toggle('boot',loading);c.toggle('play',playing&&!loading);c.toggle('nologo',noLogo&&!loading);
  [['#bplay',playing],['#bhide',noLogo]].forEach(([id,v])=>{q(id).classList.toggle('on',v);q(id).setAttribute('aria-pressed',v)});
  q('#bhide').textContent=noLogo?'● Show logo':'◌ Hide logo';L3.play(playing);SS.free(playing||noLogo);ssHint()}
-function showSS(){const c=q('#ss').classList;if(!c.contains('off')&&!loading)return;SS.on(true);c.remove('off');ssMode()}
+function showSS(){const c=q('#ss').classList;if(!c.contains('off')&&!loading)return;pauseGame();SS.on(true);c.remove('off');ssMode()}
 function hideSS(){playing=false;q('#ss').classList.add('off');setTimeout(()=>{if(q('#ss').classList.contains('off'))SS.on(false)},950);arm()}
-function arm(){clearTimeout(idleT);const s=+q('#idle').value;if(s&&!loading)idleT=setTimeout(()=>T.run?arm():showSS(),s*1000)}
+function arm(){clearTimeout(idleT);const s=+q('#idle').value;if(s&&!loading)idleT=setTimeout(()=>gameRunning()?arm():showSS(),s*1000)}
 function boot(){loading=true;playing=false;clearTimeout(idleT);showSS();ssMode();setTimeout(()=>{loading=false;hideSS()},3600)}
 q('#ss').addEventListener('pointerdown',e=>downAt=[e.clientX,e.clientY],true);
 q('#ss').addEventListener('click',e=>{if(loading||playing||noLogo||e.target.closest('#sstools'))return;if(downAt&&Math.hypot(e.clientX-downAt[0],e.clientY-downAt[1])>8)return;hideSS()});
@@ -128,8 +128,8 @@ const talking=v=>q('#orb').classList.toggle('talk',v);
 function speak(t){if(!voice)return;const sy=window.speechSynthesis;
  if(sy&&sy.getVoices().length){sy.cancel();const u=new SpeechSynthesisUtterance(t);u.onstart=()=>talking(true);u.onend=u.onerror=()=>talking(false);sy.speak(u)}
  else invoke('speak',{text:t}).catch(e=>{voice=false;q('#tts').classList.remove('on');msg('ai','Voice reply is off: '+e)})}
-async function ask(t){if(busy)return;busy=true;msg('ai',t,true);live=msg('ai','Thinking…').lastChild;buf='';talking(true);
- try{const r=await invoke('ask',{text:t});live.textContent=r||'(no answer)';talking(false);speak(r)}catch(e){live.textContent=String(e);talking(false)}
+async function ask(t){if(busy)return;busy=true;const image=grabView();msg('ai',(image?'👁 ':'')+t,true);live=msg('ai','Thinking…').lastChild;buf='';talking(true);
+ try{const r=await invoke('ask',{text:t,image});live.textContent=r||'(no answer)';talking(false);speak(r)}catch(e){live.textContent=String(e);talking(false)}
  live=null;busy=false}
 listen('token',e=>{if(!live)return;buf+=e.payload;live.textContent=visible(buf);const l=q('#ai');l.scrollTop=l.scrollHeight});
 q('#tts').onclick=()=>{voice=!voice;q('#tts').classList.toggle('on',voice);if(!voice){window.speechSynthesis?.cancel();invoke('speak',{text:''}).catch(()=>{});talking(false)}};
@@ -141,7 +141,7 @@ const stop=s=>s&&s.getTracks().forEach(t=>t.stop());
 let vis=null;
 function stopVision(){stop(vis);vis=null;q('#vbox').hidden=true;q('#vis').classList.remove('on')}
 q('#vis').onclick=async()=>{if(!need())return;const box=q('#vbox');if(!box.hidden)return stopVision();
- box.hidden=false;q('#vis').classList.add('on');try{const s=await camera();if(box.hidden||!access)return stop(s);vis=s;q('#cam').srcObject=s;q('#vnote').textContent='Camera live. The models here are text-only, so they cannot see the picture yet.'}catch(e){q('#vnote').textContent='Camera unavailable: '+e.message}};
+ box.hidden=false;q('#vis').classList.add('on');try{const s=await camera();if(box.hidden||!access)return stop(s);vis=s;q('#cam').srcObject=s;visionNote()}catch(e){q('#vnote').textContent='Camera unavailable: '+e.message}};
 
 /* in-app terminal: the same commands as orion-cli, run by the backend */
 function term(s){const l=q('#tlog');l.textContent+='\n'+s;l.scrollTop=l.scrollHeight}
@@ -155,7 +155,8 @@ async function startHost(){if(hosting)return hosting;hosting=await invoke('host_
 async function stopHost(){stopSharing();await invoke('host_stop');hosting=null;showHost()}
 function showHost(){const h=hosting,text=h?`Address ${h.addr} · Code ${h.code} · Bluetooth: ${h.bluetooth}`:'';
  ['#hinfo','#minfo'].forEach(s=>{q(s).hidden=!h;q(s).textContent=text});
- q('#visible').textContent=h?'Stop being visible':'Be visible';q('#visible').classList.toggle('on',!!h);q('#host').textContent=sharing?'Stop hosting':'Host a stream'}
+ note('c',h&&h.bluetooth!=='on'?'Others cannot find you over Bluetooth: '+h.bluetooth:'');
+ q('#visible').textContent=h?'Visible: on':'Visible: off';q('#visible').classList.toggle('on',!!h);q('#host').textContent=sharing?'Stop hosting':'Host a stream'}
 q('#visible').onclick=()=>(hosting?stopHost():startHost()).catch(e=>fail('chat',e));
 
 /* stream */
@@ -186,66 +187,93 @@ qa('.find').forEach(b=>b.onclick=async()=>{const p=b.dataset.to,box=q('#'+p+'fou
  try{const list=await invoke('discover');box.textContent=list.length?'':'Nobody found. Type the address shown on the host.';list.forEach(([name,addr])=>{const x=document.createElement('button');x.textContent=name+' · '+addr;x.onclick=()=>q('#'+p+'addr').value=addr;box.append(x)})}catch(e){box.textContent=String(e)}});
 
 /* people: every device has a signed ID, and you accept a person once */
-let people={},chatPeer=null,aiPeer=null,links={},asked=[];
+let people={},chatPeer=null,aiPeer=null,links={},asked=[],waiting={};
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e};
-function confirmPerson(id,name,status,how){return new Promise(done=>{const m=q('#trust'),bad=status==='clash';m.classList.toggle('warn',bad);
- q('#ttitle').textContent=bad?`⚠ Another device is using “${name}”`:`Accept ${name}?`;
+function confirmPerson(id,name,status,how,title){return new Promise(done=>{const m=q('#trust'),bad=status==='clash';m.classList.toggle('warn',bad);
+ q('#ttitle').textContent=bad?`⚠ Another device is using “${name}”`:title||`Accept ${name}?`;
  q('#ttext').textContent=bad?`You already accepted someone called ${name} with a different ID. This may not be them.`:how+' Check that this ID matches the one on their screen.';
- q('#tid').textContent=id;const y=q('#tyes'),n=q('#tno');y.textContent=bad?'Accept as a different person':'Accept';n.textContent=bad?'Block for now':'Cancel';y.className=bad?'':'p';n.className=bad?'p':'';m.hidden=false;
- y.onclick=async()=>{m.hidden=true;try{await invoke('set_person',{id,name});people[id]=name;showPeople();done(true)}catch(e){fail('chat',e);done(false)}};
+ q('#tid').textContent=id;const y=q('#tyes'),n=q('#tno');y.textContent=bad?'Accept as a different person':'Accept';n.textContent=bad||title?'Block':'Cancel';y.className=bad?'':'p';n.className=bad?'p':'';m.hidden=false;
+ y.onclick=async()=>{m.hidden=true;try{await invoke('set_person',{id,name});people[id]=name;showPeople();shareMe(id);done(true)}catch(e){fail('chat',e);done(false)}};
  n.onclick=()=>{m.hidden=true;done(false)}})}
-function showPeople(){const f=q('#friends'),t=q('#trusted'),ids=Object.keys(people);f.textContent='';t.textContent='';
+function showPeople(){if(window.gamesReady)showWho();const f=q('#friends'),t=q('#trusted'),ids=Object.keys(people);if(window.gamesReady)showWho();f.textContent='';t.textContent='';
  const label=id=>people[id]+(ids.filter(i=>people[i]===people[id]).length>1?' · '+id.slice(-4):'');
  if(!ids.length){f.append(el('span','Nobody accepted yet.','mut'));t.append(el('p','None yet.','mut'))}
- ids.forEach(id=>{const b=el('button','✓ '+label(id),id===chatPeer?'on':'');b.onclick=()=>{if(!links[id])return msg('chat',`Find ${people[id]} and connect again with their current code.`);chatPeer=id;showPeople()};f.append(b);
-  const r=el('div',undefined,'person'),d=el('div',people[id]),x=el('button','Remove');d.append(el('small',id));r.append(d,x);t.append(r);
+ ids.forEach(id=>{const b=el('button',label(id),id===chatPeer?'on':'');b.prepend(face(id,22));b.onclick=async()=>{chatPeer=id;showPeople();if(links[id])return;note('c',`Looking for ${people[id]}…`);try{await reach(id);note('c','')}catch(e){note('c',String(e))}};f.append(b);
+  const r=el('div',undefined,'person'),d=el('div',people[id]),x=el('button','Remove');d.append(el('small',id));r.append(face(id,32),d,x);t.append(r);
   x.onclick=async()=>{await invoke('set_person',{id,name:null});delete people[id];delete links[id];if(chatPeer===id)chatPeer=null;if(aiPeer===id){aiPeer=null;q('#lstat').textContent='Not linked'}showPeople()}})}
-/* connect: prove who they are, accept if new, remember how to reach them */
-async function connect(p,via,target){const code=q('#'+p+'code').value.trim(),box=q('#'+p+'list');
- const say=t=>{box.textContent='';box.append(el('span',t,'mut'))};
+/* connect: over Bluetooth by name and ID; by address and code as a backup */
+const note=(p,t)=>{const n=q('#'+p+'stat');n.hidden=!t;n.textContent=t};
+async function reach(id){if(!links[id])links[id]={via:'bt',target:await invoke('bt_find',{id})};return links[id]}
+function linked(p,id,how){shareMe(id);if(p==='c'){chatPeer=id;showPeople()}else{aiPeer=id;q('#lstat').textContent=`Linked to ${people[id]} over ${how} · ${id}`}}
+async function connectNearby(p,f,btn){
+ if(f.status==='clash'&&!await confirmPerson(f.id,f.name,f.status,''))return;
+ btn.disabled=true;btn.textContent='Asking…';note(p,'');
+ try{
+  /* being visible lets them answer us */
+  const h=await startHost();
+  const status=await invoke('bt_connect',{device:f.device,id:f.id,name:f.name});
+  people[f.id]=f.name;links[f.id]={via:'bt',target:f.device};showPeople();
+  if(status==='accepted'){btn.textContent='✓ Accepted';linked(p,f.id,'Bluetooth')}
+  else{btn.textContent='Waiting…';waiting[f.id]={p,btn};note(p,`Waiting for ${f.name} to tap Accept.`)}
+  if(h.bluetooth!=='on')note(p,'You can send to them, but they cannot reply: '+h.bluetooth)}
+ catch(e){btn.disabled=false;btn.textContent='Connect';note(p,String(e))}}
+async function search(p){const box=q('#'+p+'list'),btn=q('#'+p+'find');btn.disabled=true;note(p,'');box.textContent='';box.append(el('span','Searching with Bluetooth…','mut'));
+ try{const found=await invoke('nearby');box.textContent='';
+  if(!found.length)box.append(el('span','Nobody found. Ask them to turn visibility on and stay close.','mut'));
+  found.forEach(f=>{const known=f.status==='known',r=el('div',undefined,'person'+(f.status==='clash'?' bad':'')),d=el('div',f.name),b=el('button',known?'✓ Accepted':'Connect',known?'':'p');
+   d.append(el('small',f.id+(f.status==='clash'?' · same name as someone you accepted':'')));r.append(face(f.id,32),d,b);b.onclick=()=>connectNearby(p,f,b);box.append(r);
+   if(known)links[f.id]={via:'bt',target:f.device}})}
+ catch(e){box.textContent='';note(p,String(e))}
+ btn.disabled=false}
+async function connect(p,target){const code=q('#'+p+'code').value.trim(),say=t=>note(p,t);
  if(!/^\d{6}$/.test(code))return say('Type the six-digit code shown on their device first.');
  if(!target)return say('Enter their address.');say('Checking who that is…');
- try{const r=await invoke('peer_hello',{via,target,code});
-  if(r.status!=='known'&&!await confirmPerson(r.id,r.name,r.status,via==='bt'?'Found over Bluetooth.':'Found on the hotspot.'))return say('Not connected.');
-  links[r.id]={via,target,code};say(`Connected to ${r.name} over ${via==='bt'?'Bluetooth':'hotspot'}.`);
-  if(p==='c'){chatPeer=r.id;showPeople()}else{aiPeer=r.id;q('#lstat').textContent=`Linked to ${r.name} · ${r.id}`}}
+ try{const r=await invoke('peer_hello',{via:'hot',target,code});
+  if(r.status!=='known'&&!await confirmPerson(r.id,r.name,r.status,'Found at that address.'))return say('Not connected.');
+  people[r.id]=r.name;links[r.id]={via:'hot',target,code};say(`Connected to ${r.name}.`);linked(p,r.id,'Wi-Fi')}
  catch(e){say(String(e))}}
-async function search(p){const box=q('#'+p+'list'),btn=q('#'+p+'find');btn.disabled=true;box.textContent='';box.append(el('span',S.mobile?'Searching the hotspot…':'Searching Bluetooth and hotspot…','mut'));
- const jobs=[invoke('discover').then(l=>l.map(([name,target])=>({name,target,via:'hot'})))];
- if(!S.mobile)jobs.push(invoke('bt_scan').then(l=>l.map(([target,name])=>({name,target,via:'bt'}))));
- const res=await Promise.allSettled(jobs),found=res.flatMap(r=>r.value||[]);btn.disabled=false;box.textContent='';
- res.filter(r=>r.status==='rejected').forEach(r=>box.append(el('p',String(r.reason),'mut')));
- if(!found.length)box.append(el('span','Nobody found. Ask them to tap Be visible, or type their address.','mut'));
- found.forEach(f=>{const r=el('div',undefined,'person'),d=el('div',f.name),b=el('button','Connect');d.append(el('small',f.via==='bt'?'Bluetooth':'Hotspot · '+f.target));r.append(d,b);b.onclick=()=>connect(p,f.via,f.target);box.append(r)})}
-['c','r'].forEach(p=>{q('#'+p+'find').onclick=()=>search(p);q('#'+p+'go').onclick=()=>connect(p,'hot',q('#'+p+'addr').value.trim())});
+['c','r'].forEach(p=>{q('#'+p+'find').onclick=()=>search(p);q('#'+p+'go').onclick=()=>connect(p,q('#'+p+'addr').value.trim())});
 
 /* remote AI and chat */
-function deliver(id,op,text){const l=links[id];return invoke('send',{...l,to:id,op,text})}
-q('#att').onclick=()=>chatPeer&&links[chatPeer]?.via==='hot'?q('#file').click():msg('chat','Files travel over the hotspot: connect to someone over hotspot first.');
-q('#file').onchange=async e=>{const files=[...e.target.files];e.target.value='';const id=chatPeer,l=links[id];if(!l||l.via!=='hot')return;
- for(const f of files){const d=msg('chat','📄 '+f.name+' — sending…',true).lastChild;try{const rel=await importFile('chat',f);await invoke('send_file',{addr:l.target,code:l.code,to:id,rel});d.textContent=`📄 ${f.name} — sent (${(f.size/1048576).toFixed(2)} MB)`}catch(x){d.textContent=`📄 ${f.name} — ${x}`}}};
+async function deliver(id,op,text){const l=await reach(id);
+ try{const r=await invoke('send',{via:l.via,target:l.target,code:l.code||'',to:id,op,text});if(op!=='app')shareMe(id);return r}
+ catch(e){if(l.via==='bt'&&!String(e).includes('accept'))delete links[id];throw e}}
+/* files are too big for Bluetooth: they go over a shared hotspot or Wi-Fi */
+async function wifi(id){const l=await reach(id);if(l.via==='hot')return l;
+ return{via:'hot',...await invoke('bt_link',{device:l.target,id})}}
+q('#att').onclick=()=>chatPeer?q('#file').click():msg('chat','Pick a person first: tap Find people.');
+q('#file').onchange=async e=>{const files=[...e.target.files];e.target.value='';const id=chatPeer;if(!id)return;
+ for(const f of files){const d=msg('chat','📄 '+f.name+' — sending…',true).lastChild;try{const l=await wifi(id),rel=await importFile('chat',f);await invoke('send_file',{addr:l.target,code:l.code,to:id,rel});d.textContent=`📄 ${f.name} — sent (${(f.size/1048576).toFixed(2)} MB)`}catch(x){d.textContent=`📄 ${f.name} — ${x}`}}};
 qa('form[data-f]').forEach(f=>f.onsubmit=async e=>{e.preventDefault();const i=f.querySelector('input'),t=i.value.trim(),k=f.dataset.f;if(!t)return;
  if(k==='ai'){if(!busy){i.value='';ask(t)}return}
- const id=k==='chat'?chatPeer:aiPeer;if(!id||!links[id])return msg(k,k==='chat'?'Pick a person first: tap Find people.':'Scan and connect to a host first.');
- i.value='';msg(k,t,true);
+ const id=k==='chat'?chatPeer:aiPeer;if(!id)return msg(k,k==='chat'?'Pick a person first: tap Find people.':'Find a device and connect first.');
+ i.value='';msg(k,t,true,null,S.id);
  if(k==='chat'){try{await deliver(id,'chat',t)}catch(x){fail(k,x)}return}
  const d=msg('remote','Waiting for the host\u2019s AI…',false,'AI on '+people[id]).lastChild;try{d.textContent=(await deliver(id,'ask',t)).text}catch(x){d.textContent=String(x)}});
 listen('net',async e=>{const p=e.payload;
- if(p.kind==='chat'){msg('chat',p.text,false,p.from);if(p.reply&&p.peer!=='bluetooth'){links[p.id]={via:'hot',target:p.peer+':'+p.reply.port,code:p.reply.code};chatPeer=p.id;showPeople()}}
+ if(p.kind==='chat'){msg('chat',p.text,false,p.from,p.id);notify(p.from,p.text,3);if(p.reply&&p.peer!=='bluetooth'){links[p.id]={via:'hot',target:p.peer+':'+p.reply.port,code:p.reply.code};chatPeer=p.id;showPeople()}else if(p.peer==='bluetooth'&&!chatPeer){chatPeer=p.id;showPeople()}}
+ else if(p.kind==='linked'){const w=waiting[p.id];delete waiting[p.id];
+  if(w){w.btn.textContent='✓ Accepted';note(w.p,'');linked(w.p,p.id,'Bluetooth');if(w.p==='c')msg('chat',`${p.from} accepted. You can chat now.`)}
+  else reach(p.id).catch(e=>console.warn(e))}
+ else if(p.kind==='request'&&p.via==='bluetooth'){if(asked.includes(p.id)||!q('#trust').hidden)return;asked.push(p.id);notify(p.from,'wants to connect',3);
+  if(!await confirmPerson(p.id,p.from,p.status,'Nothing is delivered unless you accept.',`${p.from} wants to connect`))return;
+  asked=asked.filter(x=>x!==p.id);go(3);note('c',`Connecting back to ${p.from}…`);
+  try{const l=await reach(p.id);await invoke('bt_connect',{device:l.target,id:p.id,name:p.from});note('c','');linked('c',p.id,'Bluetooth');msg('chat',`Connected to ${p.from}.`)}
+  catch(e){note('c',`Accepted, but could not connect back: ${e} Ask them to tap Connect again.`)}}
  else if(p.kind==='request'){if(asked.includes(p.id)||!q('#trust').hidden)return;asked.push(p.id);
   if(await confirmPerson(p.id,p.from,p.status,'They are trying to send you something.'))msg('chat',`Accepted ${p.from}. Ask them to send it again.`);else setTimeout(()=>asked=asked.filter(x=>x!==p.id),60000)}
- else if(p.kind==='file'){const d=msg('chat',`📄 ${p.name} (saved in Orion/received)`,false,p.from);if((MIME[ext(p.name)]||'').startsWith('image/')){try{const img=new Image();img.src=await blobUrl('received/'+p.name);d.append(img)}catch(x){console.warn(x)}}}
+ else if(p.kind==='file'){const d=msg('chat',`📄 ${p.name} (saved in Orion/received)`,false,p.from,p.id);notify(p.from,'sent '+p.name,3);if((MIME[ext(p.name)]||'').startsWith('image/')){try{const img=new Image();img.src=await blobUrl('received/'+p.name);d.append(img)}catch(x){console.warn(x)}}}
  else if(p.kind==='ask')msg('chat','asked your AI: '+p.text,false,p.from)});
 
 /* models */
 let got={};
 function models(){const s=S.settings,L=q('#mlist'),by=id=>S.catalog.find(m=>m.id===id);q('#netstat').textContent=s.internet?'internet on':'internet off';L.innerHTML='';
- const show=(s.choose?S.fits:S.fits.slice(0,1)).slice();S.installed.forEach(i=>{if(!show.includes(i))show.push(i)});
+ const show=(s.choose?S.fits:S.fits.slice(0,1)).slice();S.installed.forEach(i=>{if(by(i)&&!show.includes(i))show.push(i)});
  if(!show.length)L.innerHTML='<div class="card">No listed model fits this device\u2019s memory.</div>';
  const active=S.installed.includes(s.active)?s.active:S.installed[0];
- q('#modelline').textContent=active?'Model: '+by(active).name:'No model installed. Open Models to download one.';
+ aiModels(active);
  show.forEach(id=>{const m=by(id),d=document.createElement('div');d.className='card mc';
-  d.innerHTML=`<div class="row"><h2>${m.name}</h2>${id===S.fits[0]?'<span class="tag">★ best for this device</span>':''}</div><div class="mut">${m.company} · ≈${m.gb} GB download · needs ≈${m.need.toFixed(1)} GB free RAM · huggingface.co/${m.repo}</div>`;
+  d.innerHTML=`<div class="row"><h2>${m.name}</h2>${id===S.fits[0]?'<span class="tag">★ best for this device</span>':''}</div><div class="mut">${m.company}${S.vision.includes(id)?' · 👁 sees pictures':''} · ≈${m.gb} GB download · needs ≈${m.need.toFixed(1)} GB free RAM · huggingface.co/${m.repo}</div>`;
   const r=document.createElement('div');r.className='row';r.style.marginTop='9px';const btn=(t,fn,c)=>{const b=document.createElement('button');b.textContent=t;b.className=c||'';b.onclick=fn;r.append(b)};
   const p=got[id];
   if(p!==undefined){const pct=p.total?Math.floor(p.have/p.total*100):0;d.insertAdjacentHTML('beforeend',`<div class="prog"><i style="width:${pct}%"></i></div><div class="mut">Downloading ${pct}%</div>`);btn('Cancel',()=>invoke('cancel_download'))}
@@ -253,6 +281,9 @@ function models(){const s=S.settings,L=q('#mlist'),by=id=>S.catalog.find(m=>m.id
   else btn(s.internet?'⬇ Download':'Turn on internet to download',()=>s.internet?download(id):go(6),s.internet?'p':'');
   if(errors[id]){const x=document.createElement('div');x.className='mut';x.textContent=errors[id];r.append(x)}
   d.append(r);L.append(d)});
+ S.custom.forEach(m=>{const d=el('div',undefined,'card mc'),r=el('div',undefined,'row'),u=el('button',m.id===active?'✓ In use':'Use',m.id===active?'on':''),x=el('button','Delete');
+  u.onclick=async()=>{await save({active:m.id});refresh()};x.onclick=async()=>{await invoke('delete_model',{id:m.id});refresh()};r.style.marginTop='9px';r.append(u,x);
+  d.append(el('h2',m.name),el('div',`Your model · ${m.gb.toFixed(2)} GB${S.vision.includes(m.id)?' · 👁 sees pictures':''}`,'mut'),r);L.append(d)});
  q('#spec').textContent=`This device: ${S.ram.toFixed(1)} GB RAM, ${S.cpus} CPU threads. About ${S.budget.toFixed(1)} GB is usable for a model; ${S.fits.length} of ${S.catalog.length} fit.`+(s.choose?'':' Auto-pick is on; turn on choosing in Settings to see all that fit.')}
 const errors={};
 async function download(id){got[id]={have:0,total:0};delete errors[id];models();try{await invoke('download_model',{id})}catch(e){errors[id]=String(e)}delete got[id];refresh()}
@@ -261,28 +292,6 @@ async function refresh(){S=await invoke('state');people=S.people;qa('.myid').for
 q('#net').onchange=async e=>{await save({internet:e.target.checked});models()};
 q('#choose').onchange=async e=>{await save({choose:e.target.checked});models()};
 q('#idle').addEventListener('change',e=>save({idle:+e.target.value}));
-
-/* Tetris, endless */
-const C=q('#tet').getContext('2d'),GOLD=['#c99a14','#e6bd3d','#a87b08','#d8ac28','#8f6a06','#f0cf66','#b98a10'],SH=['1111','11/11','010/111','100/111','001/111','011/110','110/011'].map(s=>s.split('/').map(r=>[...r].map(Number))),COL=['#ffb300','#ffd966','#ff6a00','#ff8f3d','#d8a21b','#fff0b8','#e0480a'];
-const T={run:false,score:0,lines:0,g:null,p:null,n:0,last:0,acc:0,bag:[]};
-const empty=()=>Array.from({length:20},()=>Array(10).fill(0));
-function spawn(){if(!T.bag.length)T.bag=[0,1,2,3,4,5,6].sort(()=>Math.random()-.5);const i=T.bag.pop();T.p={m:SH[i],c:i+1,x:3,y:0};if(hit(T.p)){T.g=empty();T.n++}}
-const hit=(p,m=p.m,x=p.x,y=p.y)=>m.some((r,j)=>r.some((v,i)=>v&&(x+i<0||x+i>9||y+j>19||T.g[y+j][x+i])));
-const move=(dx,dy)=>hit(T.p,T.p.m,T.p.x+dx,T.p.y+dy)?false:(T.p.x+=dx,T.p.y+=dy,true);
-function lock(){T.p.m.forEach((r,j)=>r.forEach((v,i)=>{if(v)T.g[T.p.y+j][T.p.x+i]=T.p.c}));let n=0;T.g=T.g.filter(r=>r.some(v=>!v)||!++n);while(T.g.length<20)T.g.unshift(Array(10).fill(0));T.lines+=n;T.score+=[0,100,300,500,800][n]*level();spawn()}
-const level=()=>1+Math.floor(T.lines/10);
-function key(k){if(k==='p')return toggle();if(!T.run)return;if(k==='l')move(-1,0);if(k==='r')move(1,0);if(k==='d'&&!move(0,1))lock();if(k==='s'){while(move(0,1))T.score+=2;lock()}
- if(k==='u'){const m=T.p.m[0].map((_,i)=>T.p.m.map(r=>r[i]).reverse());for(const d of[0,-1,1,-2,2])if(!hit(T.p,m,T.p.x+d)){T.p.m=m;T.p.x+=d;break}}draw()}
-function cell(x,y,c){C.fillStyle=(document.body.dataset.t[1]==='g'?GOLD:COL)[c-1];C.beginPath();C.rect(x*30+1.5,y*30+1.5,27,27);C.fill();C.fillStyle='#ffffff44';C.fillRect(x*30+4,y*30+4,21,5)}
-function draw(){C.clearRect(0,0,300,600);T.g.forEach((r,j)=>r.forEach((v,i)=>v&&cell(i,j,v)));let gy=T.p.y;while(!hit(T.p,T.p.m,T.p.x,gy+1))gy++;
- T.p.m.forEach((r,j)=>r.forEach((v,i)=>{if(v){C.strokeStyle=getComputedStyle(document.body).getPropertyValue('--a');C.strokeRect((T.p.x+i)*30+3,(gy+j)*30+3,24,24);cell(T.p.x+i,T.p.y+j,T.p.c)}}));q('#score').textContent=T.score;q('#lines').textContent=T.lines;q('#lvl').textContent=level()}
-function loop(now){if(!T.run)return;T.acc+=Math.min(now-T.last,100);T.last=now;if(T.acc>Math.max(90,800-(level()-1)*65)){T.acc=0;if(!move(0,1))lock()}draw();requestAnimationFrame(loop)}
-function toggle(){T.run=!T.run;q('#play').textContent=T.run?'❚❚':'▶︎';if(T.run){T.last=performance.now();requestAnimationFrame(loop);music()}}
-qa('.pad [data-k]').forEach(b=>b.onclick=()=>{key(b.dataset.k);b.blur()});
-addEventListener('keydown',e=>{if(!q('#ss').classList.contains('off')){if(!loading&&(e.key==='Escape'||!(playing||noLogo||e.key==='Tab'||e.target.closest('#sstools'))))hideSS();return}if(page!==4||e.target.tagName==='INPUT')return;const k={ArrowLeft:'l',ArrowRight:'r',ArrowUp:'u',ArrowDown:'d',' ':'s',p:'p',P:'p'}[e.key];if(k){e.preventDefault();key(k)}});
-T.g=empty();spawn();draw();
-
-
 
 /* local account: the backend refuses every other command until this succeeds */
 function signIn(registered){return new Promise(done=>{const box=q('#auth'),behind=['header','main','nav'].map(s=>q(s));let mode=registered?'in':'up';
@@ -299,11 +308,3 @@ function signIn(registered){return new Promise(done=>{const box=q('#auth'),behin
   catch(x){err.textContent=String(x)}b.disabled=false}})}
 q('#logout').onclick=async()=>{await invoke('logout');location.reload()};
 
-(async()=>{T.g=empty();spawn();draw();boot();mark(0);
- bgm.volume=.45;setMusic(null).catch(e=>console.warn(e));
- const a=await invoke('auth_state');theme(a.theme);if(!a.signedIn)await signIn(a.registered);
- await refresh();const s=S.settings;
- q('#name').value=s.username;setName(s.username);q('#net').checked=s.internet;q('#choose').checked=s.choose;q('#idle').value=String(s.idle);q('#vol').value=bgm.volume=s.volume;
- theme(s.theme);showAccess(S.access);setWall(s.background);setMusic(s.music);
- if(S.mobile)q('#tform').parentElement.hidden=true;
- msg('ai','Hello '+user+'. Ask me something, or tap Grant access for voice, vision and the terminal.')})();

@@ -1,4 +1,7 @@
 pub mod auth;
+#[cfg(all(feature = "ble", not(any(target_os = "android", target_os = "ios"))))]
+pub mod boards;
+pub mod camera;
 pub mod engine;
 pub mod identity;
 pub mod models;

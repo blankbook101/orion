@@ -1,12 +1,12 @@
 [package]
 name = "orion-core"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 
 [features]
 default = ["llm", "ble"]
-llm = ["dep:llama-cpp-2"]
-ble = ["dep:ble-peripheral-rust", "dep:btleplug"]
+llm = ["dep:llama-cpp-2", "llama-cpp-2/mtmd"]
+ble = ["dep:ble-peripheral-rust", "dep:btleplug", "dep:bluer", "dep:uuid"]
 
 [dependencies]
 anyhow = "1"
@@ -21,6 +21,7 @@ sha2 = "0.10"
 sysinfo = "0.33"
 dirs = "6"
 getrandom = "0.2"
+if-addrs = "0.13"
 llama-cpp-2 = { version = "0.1.161", default-features = false, optional = true }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
@@ -29,4 +30,7 @@ llama-cpp-2 = { version = "0.1.161", default-features = false, features = ["meta
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 ble-peripheral-rust = { version = "0.2", optional = true }
 btleplug = { version = "0.13", optional = true }
-uuid = "1"
+uuid = { version = "1", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+bluer = { version = "0.17", optional = true, features = ["bluetoothd", "rfcomm"] }

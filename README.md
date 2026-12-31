@@ -78,7 +78,7 @@ Subfolders: models, chat, received, music, backgrounds, captures. Settings are i
 
 ## Limits
 
-- Bluetooth: computers only, and not yet tested on real radios. Phones use the hotspot.
+- Bluetooth: Linux, Windows, macOS and Android; not yet tested on real radios. No iPhone support.
 - Models are text-only: the camera shows and streams, but the AI cannot see it.
 - Speech input depends on the system web view and is often missing. There is no offline recogniser.
 - Voice reply on Linux needs `speech-dispatcher`; on Android it may be unavailable.
@@ -87,3 +87,12 @@ Subfolders: models, chat, received, music, backgrounds, captures. Settings are i
 - Android has no background service, so 24/7 access lasts only while the app is alive.
 - The bundled track is for your own use. Replace `ui/bgm.mp3` before sharing the app publicly.
 - PC builds need an AVX2 CPU (see `.cargo/config.toml`).
+
+## Connecting two devices
+
+1. On both devices open Chat and turn **Visible** on.
+2. Tap **Find people**, pick the name and ID, tap **Connect**.
+3. The other device taps **Accept**.
+
+Text goes over Bluetooth. For images and files, turn on a hotspot on one device
+and join it from the other. Messages are signed, not encrypted.

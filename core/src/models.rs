@@ -87,6 +87,29 @@ pub fn pick(tree: &serde_json::Value) -> Option<(String, u64, String)> {
     })
 }
 
+/// The vision projector in a repo, if the model can see. f16 first.
+pub fn pick_projector(tree: &serde_json::Value) -> Option<(String, u64, String)> {
+    let mut found: Vec<(String, u64, String)> = tree
+        .as_array()?
+        .iter()
+        .filter_map(|f| {
+            let p = f.get("path")?.as_str()?;
+            let l = p.to_ascii_lowercase();
+            if !l.contains("mmproj") || !l.ends_with(".gguf") || l.contains('/') {
+                return None;
+            }
+            let lfs = f.get("lfs")?;
+            Some((p.to_string(), lfs.get("size")?.as_u64()?, lfs.get("oid")?.as_str()?.to_string()))
+        })
+        .collect();
+    found.sort_by_key(|f| (!f.0.to_ascii_lowercase().contains("f16"), f.1));
+    found.into_iter().next()
+}
+
+pub fn projector_name(id: &str) -> String {
+    format!("{id}.mmproj.gguf")
+}
+
 pub async fn download(
     sb: &Sandbox,
     id: &str,
@@ -98,10 +121,34 @@ pub async fn download(
     let tree: serde_json::Value = http
         .get(format!("https://huggingface.co/api/models/{}/tree/main", m.repo))
         .send().await?.error_for_status()?.json().await?;
-    let (path, size, sha) = pick(&tree).context("no single-file Q4_K_M model in that repository")?;
+    let model = pick(&tree).context("no single-file Q4_K_M model in that repository")?;
+    let eyes = pick_projector(&tree);
+    let total = model.1 + eyes.as_ref().map_or(0, |e| e.1);
+    let base = model.1;
+    fetch(sb, &http, m.repo, &model, &file_name(&m), cancel, |have| progress(have, total)).await?;
+    if let Some(eyes) = eyes {
+        fetch(sb, &http, m.repo, &eyes, &projector_name(m.id), cancel, |have| progress(base + have, total)).await?;
+    }
+    progress(total, total);
+    Ok(())
+}
 
-    let done_path = sb.resolve(&format!("models/{}", file_name(&m)))?;
-    let part = sb.resolve(&format!("models/{}.part", file_name(&m)))?;
+/// One verified, resumable file into Orion/models.
+async fn fetch(
+    sb: &Sandbox,
+    http: &reqwest::Client,
+    repo: &str,
+    (path, size, sha): &(String, u64, String),
+    name: &str,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(u64),
+) -> Result<()> {
+    let size = *size;
+    let done_path = sb.resolve(&format!("models/{name}"))?;
+    if std::fs::metadata(&done_path).is_ok_and(|m| m.len() == size) {
+        return Ok(());
+    }
+    let part = sb.resolve(&format!("models/{name}.part"))?;
     let mut hash = Sha256::new();
     let mut have = 0u64;
     if let Ok(mut f) = std::fs::File::open(&part) {
@@ -122,7 +169,7 @@ pub async fn download(
     }
 
     if have < size {
-        let mut req = http.get(format!("https://huggingface.co/{}/resolve/main/{path}", m.repo));
+        let mut req = http.get(format!("https://huggingface.co/{repo}/resolve/main/{path}"));
         if have > 0 {
             req = req.header("Range", format!("bytes={have}-"));
         }
@@ -150,7 +197,7 @@ pub async fn download(
             out.write_all(&chunk).await?;
             if last.elapsed().as_millis() > 300 {
                 last = std::time::Instant::now();
-                progress(have, size);
+                progress(have);
             }
         }
         out.flush().await?;
@@ -164,7 +211,6 @@ pub async fn download(
         bail!("checksum mismatch; file deleted");
     }
     std::fs::rename(&part, &done_path)?;
-    progress(size, size);
     Ok(())
 }
 
@@ -177,6 +223,10 @@ mod tests {
         assert_eq!(recommend(8.0, true)[0].id, "qwen35-4b");
         assert_eq!(recommend(16.0, false)[0].id, "qwen35-9b");
         assert!(recommend(2.0, true).is_empty());
+        let v = serde_json::json!([
+            {"path":"mmproj-BF16.gguf","lfs":{"oid":"q","size":9}},
+            {"path":"mmproj-F32.gguf","lfs":{"oid":"r","size":20}}]);
+        assert_eq!(pick_projector(&v).unwrap().0, "mmproj-BF16.gguf");
         let t = serde_json::json!([
             {"path":"mmproj-Q4_K_M.gguf","lfs":{"oid":"a","size":1}},
             {"path":"X-UD-Q2.gguf","lfs":{"oid":"b","size":2}},

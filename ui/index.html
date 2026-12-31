@@ -11,7 +11,7 @@
 <body data-t="wo">
 <div id="wall"></div>
 <div id="app">
-<header><img class="lg" alt="Orion logo"><div><h1>ORION</h1><small>Hi, <span class="uname">Lemon</span></small></div><span class="sp"></span><button id="mus" title="Background music">♫</button><button id="ssbtn" title="Screensaver" aria-label="Screensaver">✦<span class="wd"> Screensaver</span></button></header>
+<header><img class="lg" alt="Orion logo"><div><h1>ORION</h1><small>Hi, <span class="uname">Lemon</span></small></div><span class="sp"></span><button id="bell" title="Notifications" aria-label="Notifications">🔔<b id="nbadge" hidden></b></button><button id="mus" title="Background music">♫</button><button id="ssbtn" title="Screensaver" aria-label="Screensaver">✦<span class="wd"> Screensaver</span></button></header>
 <main id="main">
 
 <section><div class="wrap">
@@ -20,6 +20,10 @@
   <button id="mic">🎙 Speak</button><button id="tts" class="on">🔊 Voice reply</button><button id="vis">👁 Vision</button><button id="grant" class="p">Grant access</button></div>
  <div class="mut" id="modelline" style="text-align:center"></div>
  <div class="mut" id="gstat" style="text-align:center">Access: not granted</div>
+ <div class="row nw"><select id="msel" aria-label="Model"></select><button id="gadd" title="Add your own GGUF model">＋ GGUF</button><button id="hist" title="Past chats">🕘</button><button id="newchat" title="New chat">✚</button></div>
+ <input type="file" id="gfile" accept=".gguf" multiple hidden>
+ <div class="mut" id="gprog" hidden></div>
+ <div class="card" id="hbox" hidden><h3>Past chats</h3><div id="hlist"></div></div>
  <div class="card" id="vbox" hidden><video id="cam" autoplay muted playsinline></video><div class="mut" id="vnote"></div></div>
  <div class="card" style="display:flex;flex-direction:column;gap:10px;flex:1">
   <div class="msgs" id="ai"></div>
@@ -28,38 +32,58 @@
 </div></section>
 
 <section><div class="wrap">
- <div class="card"><h2>Hotspot streaming</h2><p class="mut">The host turns on its hotspot and hosts. A device on that hotspot opens this screen, enters the address and code, and watches.</p>
+ <div id="phome">
+  <div class="card"><h2>Projects</h2><p class="mut">Read sensors from development boards and computers over Bluetooth. Each project is a folder.</p>
+   <div class="row" style="margin-top:10px"><button class="p" id="pstart">＋ Start</button></div>
+   <div id="pfolders"></div></div>
+  <div class="card" id="pwiz" hidden></div>
+ </div>
+ <div id="pview" hidden></div>
+ <details class="card" id="share"><summary>Share this camera or device graph over hotspot</summary>
+ <div class="card"><p class="mut">The host turns on its hotspot and hosts. A device on that hotspot opens this screen, enters the address and code, and watches.</p>
   <div class="row" style="margin-top:10px"><button class="p" id="host">Host a stream</button><select id="src" style="width:auto"><option value="cam">Camera</option><option value="graph">Device stats graph</option></select></div>
   <p class="code" id="hinfo" hidden></p></div>
  <div class="card"><h3>Watch a host</h3><div class="row nw"><input type="text" class="addr" id="jaddr" placeholder="Host address"><input type="text" class="pin" id="jcode" placeholder="Code" inputmode="numeric" maxlength="6"></div>
   <div class="row" style="margin-top:8px"><button class="find" data-to="j">Find hosts</button><button class="p" id="join">Join</button></div><div class="row found" id="jfound" style="margin-top:8px"></div></div>
  <div class="card"><canvas class="feed" id="feed" width="640" height="360"></canvas><video id="scam" autoplay muted playsinline hidden></video><div class="row" style="margin-top:9px"><span class="mut" id="sstat">Idle</span><span class="sp"></span><button id="exp">Export HTML</button></div></div>
+ </details>
 </div></section>
 
 <section><div class="wrap">
- <div class="card"><h2>Remote AI</h2><p class="mut">Ask the AI running on a host. Type the code shown on the host, then find it over Bluetooth or hotspot.</p>
-  <div class="row nw" style="margin-top:10px"><input type="text" class="pin" id="rcode" placeholder="Code" inputmode="numeric" maxlength="6"><button class="p" id="rfind">Scan for host</button></div>
-  <div class="row nw" style="margin-top:8px"><input type="text" class="addr" id="raddr" placeholder="Or type the host address"><button id="rgo">Connect</button></div>
-  <div id="rlist" style="margin-top:8px"></div><p class="mut" id="lstat" style="margin-top:8px">Not linked</p></div>
+ <div class="card"><h2>Remote AI</h2><p class="mut">Ask the AI on another device. It has to be visible, and its owner has to accept you.</p>
+  <div class="row" style="margin-top:10px"><button class="p" id="rfind">Find devices</button></div>
+  <p class="mut" id="rstat" hidden></p>
+  <div id="rlist" style="margin-top:8px"></div>
+  <details class="manual"><summary>Connect by address instead</summary>
+   <div class="row nw" style="margin-top:8px"><input type="text" class="pin" id="rcode" placeholder="Code" inputmode="numeric" maxlength="6"><input type="text" class="addr" id="raddr" placeholder="Their address"><button id="rgo">Connect</button></div></details>
+  <p class="mut" id="lstat" style="margin-top:8px">Not linked</p></div>
  <div class="card" style="display:flex;flex-direction:column;gap:10px;flex:1"><div class="msgs" id="remote"></div><form class="row nw" data-f="remote"><input type="text" placeholder="Message the host's AI…"><button class="p">Send</button></form></div>
 </div></section>
 
 <section><div class="wrap">
- <div class="card"><div class="row"><h2>Nearby chat</h2><span class="sp"></span><button id="visible">Be visible</button></div>
-  <p class="code" id="minfo" hidden></p>
+ <div class="card"><div class="row"><h2>Nearby</h2><span class="sp"></span><button id="visible">Visible: off</button></div>
+  <p class="mut">Others see your name and ID only while visibility is on.</p>
   <div class="row" id="friends" style="margin-top:10px"></div>
-  <div class="row nw" style="margin-top:10px"><input type="text" class="pin" id="ccode" placeholder="Code" inputmode="numeric" maxlength="6"><button class="p" id="cfind">＋ Find people</button></div>
-  <div class="row nw" style="margin-top:8px"><input type="text" class="addr" id="caddr" placeholder="Or type their address"><button id="cgo">Connect</button></div>
-  <div id="clist" style="margin-top:8px"></div></div>
+  <div class="row" style="margin-top:10px"><button class="p" id="cfind">＋ Find people</button></div>
+  <p class="mut" id="cstat" hidden></p>
+  <div id="clist" style="margin-top:8px"></div>
+  <details class="manual"><summary>Connect by address instead</summary>
+   <p class="code" id="minfo" hidden></p>
+   <div class="row nw" style="margin-top:8px"><input type="text" class="pin" id="ccode" placeholder="Code" inputmode="numeric" maxlength="6"><input type="text" class="addr" id="caddr" placeholder="Their address"><button id="cgo">Connect</button></div></details></div>
  <div class="card" style="display:flex;flex-direction:column;gap:10px;flex:1"><div class="msgs" id="chat"></div>
   <form class="row nw" data-f="chat"><button type="button" id="att">📎</button><input type="text" placeholder="Message…"><button class="p">Send</button></form><input type="file" id="file" multiple hidden></div>
 </div></section>
 
 <section><div class="wrap" style="align-items:center">
- <div class="row"><h2>Tetris · Endless</h2><span class="tag">score <b id="score">0</b></span><span class="tag">lines <b id="lines">0</b></span><span class="tag">level <b id="lvl">1</b></span></div>
- <canvas id="tet" width="300" height="600"></canvas>
- <div class="row pad nw"><button data-k="l">◀</button><button data-k="r">▶</button><button data-k="u">⟳</button><button data-k="d">▼</button><button data-k="s">⤓</button><button data-k="p" class="p" id="play" aria-label="Play or pause">▶︎</button></div>
- <div class="mut">Keys: ← → ↑ ↓, Space to drop, P to pause. A full board clears itself and play continues.</div>
+ <div class="row"><h2 id="gtitle">Tetris · Endless</h2><span class="tag">score <b id="score">0</b></span><span class="tag">lines <b id="lines">0</b></span><span class="tag">level <b id="lvl">1</b></span></div>
+ <div id="vs" class="card" hidden></div>
+ <div id="solo" class="col">
+  <canvas id="tet" width="300" height="600"></canvas>
+  <div class="row" style="justify-content:center"><button id="gexit">Exit</button><button id="gstart" class="p">Start</button><button id="gpause">Pause</button><button id="gcont">Continue</button></div>
+  <div class="mut">Swipe sideways to move, tap to turn, swipe down to drop.</div></div>
+ <div class="card" id="friendsplay" style="width:100%"><h3>Play with friends</h3><select id="gkind"><option value="tetris:1">Tetris · 1 v 1</option><option value="tetris:2">Tetris · 2 v 2</option><option value="ttt:1">Tic-tac-toe · 1 v 1</option><option value="ttt:2">Tic-tac-toe · 2 v 2</option><option value="rps:1">Rock paper scissors · 1 v 1</option></select>
+  <div class="row" id="gwho" style="margin-top:9px"></div><div class="row" style="margin-top:9px"><button class="p" id="ginvite">Send invite</button></div><p class="mut" id="gstatus" style="margin-top:6px"></p></div>
+ <div class="card" style="width:100%"><h3>Leaderboard</h3><div id="board"></div></div>
 </div></section>
 
 <section><div class="wrap">
@@ -74,7 +98,7 @@
   <label class="sw2"><input type="checkbox" id="net"> Allow internet (Hugging Face downloads only)</label>
   <label class="sw2"><input type="checkbox" id="choose"> Let me choose from the recommended models</label></div>
  <div class="card"><h3>Privacy · Orion folder</h3><p class="mut">Orion reads and writes only inside its own folder. Files you pick are copied into it.</p><p class="mut" id="root"></p><pre id="tree"></pre></div>
- <div class="card"><h3>Profile</h3><input type="text" id="name" value="Lemon" maxlength="32" placeholder="Your username"><div class="row" style="margin-top:9px"><button id="logout">Log out</button></div><p class="idbox">Your device ID<b class="myid"></b></p><h3 style="margin-top:12px">Accepted people</h3><div id="trusted"></div><p class="mut" style="margin-top:8px">The name here is what others see. You still sign in with the username you registered.</p></div>
+ <div class="card"><h3>Profile</h3><div class="row" style="margin-bottom:10px"><span id="myface"></span><button id="pfp">Choose picture</button><button id="pfpd">Use default</button><input type="file" id="pfile" accept="image/*" hidden></div><input type="text" id="name" value="Lemon" maxlength="32" placeholder="Your username"><div class="row" style="margin-top:9px"><button id="logout">Log out</button></div><p class="idbox">Your device ID<b class="myid"></b></p><h3 style="margin-top:12px">Accepted people</h3><div id="trusted"></div><p class="mut" style="margin-top:8px">The name here is what others see. You still sign in with the username you registered.</p></div>
  <div class="card"><h3>Theme</h3><div class="themes" id="themes"></div></div>
  <div class="card"><h3>Music</h3><p class="mut" id="track"></p><div class="row" style="margin:8px 0"><button id="addm">＋ Add your music</button><button id="defm">Use default</button></div><input type="range" id="vol" min="0" max="1" step=".01" value=".45" aria-label="Volume"><input type="file" id="mfile" accept="audio/*" hidden></div>
  <div class="card"><h3>Background</h3><div class="row"><button id="addbg">＋ Add background image</button><button id="defbg">Reset</button></div><input type="file" id="bgfile" accept="image/*" hidden></div>
@@ -97,10 +121,19 @@
 </form></div>
 <div id="modal"><div class="card"><h2>Allow Orion access?</h2><p class="mut">Microphone, camera (vision and streaming) and, on computers, control from a terminal. You can revoke it at any time.</p><button class="p" data-g="temp">Temporary — 15 minutes</button><button data-g="always">24/7 — until I revoke it</button><button data-g="">Don't allow</button></div></div>
 
+<div id="toast" hidden role="status"></div>
+<div id="notes" class="card" hidden><div class="row"><h3>Notifications</h3><span class="sp"></span><button id="nclear">Clear</button></div><div id="nlist"></div></div>
+<div id="invite" hidden><div class="card" role="dialog" aria-modal="true"><div id="iface"></div><h2 id="ititle"></h2><p class="mut" id="itext"></p><button class="p" id="iyes">Accept</button><button id="ino">Decline</button></div></div>
 <div id="ss"><canvas id="scene"></canvas><canvas id="fallback" hidden></canvas><canvas id="logo3d" aria-label="Orion logo in 3D"></canvas><img id="sslogo" class="lg" alt="" hidden><div id="sshint">LOADING</div><div id="sstools"><button id="bplay" aria-pressed="false">✋ Play with logo</button><button id="bhide" aria-pressed="false">◌ Hide logo</button><button id="bexit" aria-label="Exit screensaver">✕</button></div></div>
 <audio id="bgm" loop></audio>
 <script src="three.min.js"></script>
 <script src="engine.js"></script>
 <script src="app.js"></script>
+<script src="social.js"></script>
+<script src="games.js"></script>
+<script src="aichat.js"></script>
+<script src="starters.js"></script>
+<script src="project.js"></script>
+<script src="init.js"></script>
 </body>
 </html>

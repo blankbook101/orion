@@ -1,3 +1,6 @@
+mod more;
+mod radio;
+
 use base64::Engine as _;
 use orion_core::{auth, engine::Engine, identity::{self, Identity}, models, net, sandbox::Sandbox};
 use serde::{Deserialize, Serialize};
@@ -28,29 +31,25 @@ struct Settings {
     volume: f64,
     music: Option<String>,
     background: Option<String>,
+    /// small data: URL; empty means the generated one
+    #[serde(default)]
+    avatar: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             username: "Lemon".into(), theme: "wo".into(), internet: false, choose: false, active: None,
-            always: false, idle: 60, volume: 0.45, music: None, background: None,
+            always: false, idle: 60, volume: 0.45, music: None, background: None, avatar: String::new(),
         }
     }
 }
 
 struct Hosting {
     _net: net::Host,
-    ble: Option<tokio::task::JoinHandle<()>>,
+    /// Bluetooth visibility ends when this is dropped.
+    _ble: Option<radio::Visible>,
     info: Value,
-}
-
-impl Drop for Hosting {
-    fn drop(&mut self) {
-        if let Some(b) = &self.ble {
-            b.abort();
-        }
-    }
 }
 
 struct App {
@@ -69,6 +68,10 @@ struct App {
     tray: AtomicBool,
     signed_in: AtomicBool,
     identity: Mutex<Option<Arc<Identity>>>,
+    /// the AI chat being written to
+    session: Mutex<String>,
+    boards: more::Tasks,
+    cams: more::Tasks,
 }
 
 type S<'a> = State<'a, Arc<App>>;
@@ -101,44 +104,57 @@ impl App {
     }
 
     fn model_path(&self, id: &str) -> Res<std::path::PathBuf> {
-        let m = models::find(id).map_err(err)?;
-        self.sb.resolve(&format!("models/{}", models::file_name(&m))).map_err(err)
+        if !id.starts_with("file:") {
+            models::find(id).map_err(err)?;
+        }
+        self.sb.resolve(&format!("models/{}.gguf", more::stem(id))).map_err(err)
     }
 
-    fn installed(&self) -> Vec<&'static str> {
-        models::CATALOG
-            .iter()
-            .filter(|m| self.model_path(m.id).is_ok_and(|p| p.is_file()))
-            .map(|m| m.id)
-            .collect()
+    /// The vision file beside a model, when it can see.
+    fn projector(&self, id: &str) -> Option<std::path::PathBuf> {
+        let p = self.sb.resolve(&format!("models/{}", models::projector_name(&more::stem(id)))).ok()?;
+        p.is_file().then_some(p)
     }
 
-    fn active_model(&self) -> Res<std::path::PathBuf> {
+    fn installed(&self) -> Vec<String> {
+        let listed = models::CATALOG.iter().map(|m| m.id.to_string());
+        let own = more::custom(self).into_iter().filter_map(|m| m["id"].as_str().map(String::from));
+        listed.chain(own).filter(|id| self.model_path(id).is_ok_and(|p| p.is_file())).collect()
+    }
+
+    fn active_id(&self) -> Res<String> {
         let have = self.installed();
         let id = self
             .settings()
             .active
-            .filter(|a| have.contains(&a.as_str()))
-            .or_else(|| have.first().map(|s| s.to_string()))
+            .filter(|a| have.contains(a))
+            .or_else(|| have.first().cloned())
             .ok_or("No model installed yet. Open Models to download one.")?;
-        self.model_path(&id)
+        Ok(id)
     }
 
     /// `remember` keeps the exchange as context for the local conversation.
-    async fn answer(&self, app: Option<AppHandle>, text: String, remember: bool) -> Res<String> {
-        let model = self.active_model()?;
+    async fn answer(&self, app: Option<AppHandle>, text: String, remember: bool, image: Option<Vec<u8>>) -> Res<String> {
+        let id = self.active_id()?;
+        let model = self.model_path(&id)?;
+        let picture = match image {
+            Some(data) => Some((self.projector(&id).ok_or("This model cannot see. Switch to a vision model.")?, data)),
+            None => None,
+        };
         let user = self.settings().username;
         let mut turns = vec![(
             "system".to_string(),
             format!("You are Orion, a helpful assistant running offline on the user's device. The user is {user}. Answer briefly."),
         )];
         if remember {
-            turns.extend(self.history.lock().unwrap().iter().cloned());
+            let history = self.history.lock().unwrap();
+            // the model gets the last few turns; the whole chat is kept on disk
+            turns.extend(history.iter().skip(history.len().saturating_sub(8)).cloned());
         }
         turns.push(("user".into(), text.clone()));
         let out = self
             .engine
-            .chat(model, turns, move |piece| {
+            .chat(model, turns, picture, move |piece| {
                 if let Some(a) = &app {
                     let _ = a.emit("token", piece);
                 }
@@ -146,11 +162,7 @@ impl App {
             .await
             .map_err(err)?;
         if remember {
-            let mut h = self.history.lock().unwrap();
-            h.push(("user".into(), text));
-            h.push(("assistant".into(), out.clone()));
-            let extra = h.len().saturating_sub(8);
-            h.drain(..extra);
+            more::remember(self, &text, &out);
         }
         Ok(out)
     }
@@ -184,6 +196,8 @@ fn state(app: S<'_>) -> Value {
         "ram": ram, "budget": models::budget_gb(ram, MOBILE), "cpus": cpus,
         "catalog": catalog, "fits": fits, "installed": app.installed(),
         "root": app.sb.root().display().to_string(), "tree": tree,
+        "custom": more::custom(&app),
+        "vision": app.installed().into_iter().filter(|i| app.projector(i).is_some()).collect::<Vec<_>>(),
         "id": app.me().map(|m| m.id()).unwrap_or_default(),
         "people": app.me().map(|m| m.people()).unwrap_or_default(),
     })
@@ -249,6 +263,7 @@ async fn register(app: S<'_>, username: String, password: String) -> Res<()> {
         .map_err(err)?
         .map_err(err)?;
     app.update(|s| s.username = name)?;
+    auth::set_signed_out(&app.sb, false).map_err(err)?;
     open_session(&app)?;
     Ok(())
 }
@@ -264,12 +279,14 @@ async fn login(app: S<'_>, username: String, password: String) -> Res<()> {
         tokio::time::sleep(Duration::from_millis(1200)).await;
         return Err(err(e));
     }
+    auth::set_signed_out(&app.sb, false).map_err(err)?;
     open_session(&app)?;
     Ok(())
 }
 
 #[tauri::command]
-async fn logout(app: S<'_>) -> Res<()> {
+async fn logout(handle: AppHandle, app: S<'_>) -> Res<()> {
+    auth::set_signed_out(&app.sb, true).map_err(err)?;
     app.signed_in.store(false, Ordering::SeqCst);
     app.identity.lock().unwrap().take();
     app.hosting.lock().await.take();
@@ -278,6 +295,8 @@ async fn logout(app: S<'_>) -> Res<()> {
     }
     app.cancel.store(true, Ordering::Relaxed);
     app.history.lock().unwrap().clear();
+    app.session.lock().unwrap().clear();
+    more::stop_all(&handle, &app);
     *app.temp_until.lock().unwrap() = None;
     if let Some(mut c) = app.tts.lock().unwrap().take() {
         let _ = c.kill();
@@ -381,7 +400,7 @@ async fn exec(handle: &AppHandle, app: &Arc<App>, line: &str) -> String {
     let rel = x.strip_prefix("Orion/").unwrap_or(if x == "Orion" { "" } else { x });
     match cmd {
         "help" => HELP.into(),
-        "ask" if !x.is_empty() => app.answer(None, x.into(), false).await.unwrap_or_else(|e| e),
+        "ask" if !x.is_empty() => app.answer(None, x.into(), false, None).await.unwrap_or_else(|e| e),
         "open" => {
             let _ = handle.emit("ui", json!({"open": x}));
             format!("opening {x}")
@@ -401,7 +420,7 @@ async fn exec(handle: &AppHandle, app: &Arc<App>, line: &str) -> String {
             let v = app.installed();
             if v.is_empty() { "none installed".into() } else { v.join("\n") }
         }
-        "use" if app.installed().contains(&x) => {
+        "use" if app.installed().iter().any(|i| i == x) => {
             let _ = app.update(|s| s.active = Some(x.into()));
             let _ = handle.emit("ui", json!({"refresh": true}));
             format!("using {x}")
@@ -441,8 +460,11 @@ async fn term(handle: AppHandle, app: S<'_>, line: String) -> Res<String> {
 // ---------- AI and models ----------
 
 #[tauri::command]
-async fn ask(handle: AppHandle, app: S<'_>, text: String) -> Res<String> {
-    app.answer(Some(handle), text.chars().take(4000).collect(), true).await
+async fn ask(handle: AppHandle, app: S<'_>, text: String, image: Option<String>, keep: Option<bool>) -> Res<String> {
+    let image = image.map(|i| base64::engine::general_purpose::STANDARD.decode(i).map_err(err)).transpose()?;
+    // `keep: false` is for one-off questions, such as explaining board data
+    let keep = keep.unwrap_or(true);
+    app.answer(keep.then_some(handle), text.chars().take(4000).collect(), keep, image).await
 }
 
 #[tauri::command]
@@ -474,6 +496,9 @@ fn cancel_download(app: S<'_>) {
 #[tauri::command]
 fn delete_model(app: S<'_>, id: String) -> Res<()> {
     std::fs::remove_file(app.model_path(&id)?).map_err(err)?;
+    if let Some(p) = app.projector(&id) {
+        std::fs::remove_file(p).map_err(err)?;
+    }
     app.update(|s| {
         if s.active.as_deref() == Some(id.as_str()) {
             s.active = None;
@@ -567,28 +592,24 @@ async fn host_start(handle: AppHandle, app: S<'_>) -> Res<Value> {
         let (h, a) = (h3.clone(), a3.clone());
         Box::pin(async move {
             let _ = h.emit("net", json!({"kind": "ask", "from": from, "text": text}));
-            a.answer(None, text, false).await.map_err(anyhow::Error::msg)
+            a.answer(None, text, false, None).await.map_err(anyhow::Error::msg)
         })
     });
     let cfg = Arc::new(net::HostConfig {
-        name: name.clone(), code: code.clone(), sandbox: app.sb.clone(),
+        name: name.clone(), code: code.clone(), link: orion_core::token(), port: Default::default(), sandbox: app.sb.clone(),
         ask, events, frames: app.frames.clone(), identity: app.me()?,
     });
     let host = net::host(cfg.clone(), net::PORT, Some(net::DISCOVERY_PORT)).await.map_err(err)?;
 
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let (ble, ble_status) = match orion_core::ble::host(format!("Orion-{name}"), cfg).await {
+    let (ble, ble_status) = match radio::host(&handle, &name, cfg).await {
         Ok(t) => (Some(t), "on".to_string()),
         Err(e) => {
             eprintln!("Bluetooth host: {e}");
-            (None, "unavailable (is it switched on?)".to_string())
+            (None, e)
         }
     };
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    let (ble, ble_status) = (None, "not available on phones in this build".to_string());
-
     let info = json!({"code": code, "addr": format!("{}:{}", local_ip(), host.port), "port": host.port, "bluetooth": ble_status});
-    *slot = Some(Hosting { _net: host, ble, info: info.clone() });
+    *slot = Some(Hosting { _net: host, _ble: ble, info: info.clone() });
     Ok(info)
 }
 
@@ -621,28 +642,91 @@ async fn discover() -> Res<Vec<(String, String)>> {
 }
 
 /// One request over the chosen link. `target` is an address or a Bluetooth device.
-async fn over(via: &str, target: &str, req: Value) -> Res<Value> {
+async fn over(handle: &AppHandle, via: &str, target: &str, req: Value) -> Res<Value> {
     match via {
         "hot" => net::request(target, req).await.map_err(err),
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        "bt" => orion_core::ble::request(target, req).await.map_err(err),
-        _ => Err("Bluetooth is not available on phones in this build. Use the hotspot.".into()),
+        "bt" => radio::request(handle, target, req).await,
+        _ => Err("unknown link".into()),
     }
 }
 
+/// Ask a device who it is over Bluetooth; it must prove it holds that identity.
+async fn who(handle: &AppHandle, device: &str) -> Res<(String, String)> {
+    let nonce = orion_core::token();
+    let reply = radio::request(handle, device, json!({"op": "hello", "nonce": nonce})).await?;
+    Identity::check_hello(&reply, &nonce).map_err(err)
+}
+
+/// Orion devices in Bluetooth range, by name and ID.
 #[tauri::command]
-async fn bt_scan() -> Res<Vec<(String, String)>> {
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    return orion_core::ble::scan().await.map_err(err);
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    Ok(Vec::new())
+async fn nearby(handle: AppHandle, app: S<'_>) -> Res<Vec<Value>> {
+    let me = app.me()?;
+    let mut list: Vec<Value> = Vec::new();
+    for device in radio::scan(&handle).await?.into_iter().take(8) {
+        match who(&handle, &device).await {
+            Ok((id, name)) => {
+                if id != me.id() && !list.iter().any(|p| p["id"] == id.as_str()) {
+                    let status = me.status(&id, &name);
+                    list.push(json!({"device": device, "id": id, "name": name, "status": status}));
+                }
+            }
+            Err(e) => eprintln!("nearby {device}: {e}"),
+        }
+    }
+    Ok(list)
+}
+
+/// The Bluetooth device that currently belongs to an ID.
+#[tauri::command]
+async fn bt_find(handle: AppHandle, id: String) -> Res<String> {
+    for device in radio::scan(&handle).await?.into_iter().take(8) {
+        if matches!(who(&handle, &device).await, Ok((found, _)) if found == id) {
+            return Ok(device);
+        }
+    }
+    Err("They are not in Bluetooth range, or not visible.".into())
+}
+
+/// A signed request over Bluetooth to one person.
+async fn bt_signed(handle: &AppHandle, app: &App, device: &str, to: &str, op: &str) -> Res<Value> {
+    let mut req = json!({"op": op, "from": app.settings().username});
+    app.me()?.sign_request(&mut req, to);
+    radio::request(handle, device, req).await
+}
+
+/// Ask to connect. Choosing someone is also accepting them on this side.
+/// Returns "accepted" or "pending" (they still have to tap Accept).
+#[tauri::command]
+async fn bt_connect(handle: AppHandle, app: S<'_>, device: String, id: String, name: String) -> Res<String> {
+    app.me()?.set_person(&id, Some(&name)).map_err(err)?;
+    let reply = bt_signed(&handle, &app, &device, &id, "connect").await?;
+    Ok(reply["status"].as_str().unwrap_or("pending").to_string())
+}
+
+/// For a file: learn the other device's Wi-Fi address over Bluetooth and find
+/// the one that answers.
+#[tauri::command]
+async fn bt_link(handle: AppHandle, app: S<'_>, device: String, id: String) -> Res<Value> {
+    let link = bt_signed(&handle, &app, &device, &id, "link").await?;
+    let code = link["code"].as_str().unwrap_or("").to_string();
+    for addr in link["addrs"].as_array().into_iter().flatten().filter_map(|a| a.as_str()).take(6) {
+        let nonce = orion_core::token();
+        let hello = json!({"op": "hello", "code": code, "nonce": nonce});
+        let wait = Duration::from_secs(3);
+        if let Ok(Ok(reply)) = tokio::time::timeout(wait, net::request(addr, hello)).await {
+            if matches!(Identity::check_hello(&reply, &nonce), Ok((found, _)) if found == id) {
+                return Ok(json!({"target": addr, "code": code}));
+            }
+        }
+    }
+    Err("Turn on a hotspot and join it from the other device, then send the file again.".into())
 }
 
 /// Ask another device who it is and have it prove it.
 #[tauri::command]
-async fn peer_hello(app: S<'_>, via: String, target: String, code: String) -> Res<Value> {
+async fn peer_hello(handle: AppHandle, app: S<'_>, via: String, target: String, code: String) -> Res<Value> {
     let nonce = orion_core::token();
-    let reply = over(&via, &target, json!({"op": "hello", "code": code, "nonce": nonce})).await?;
+    let reply = over(&handle, &via, &target, json!({"op": "hello", "code": code, "nonce": nonce})).await?;
     let (id, name) = Identity::check_hello(&reply, &nonce).map_err(err)?;
     let status = app.me()?.status(&id, &name);
     Ok(json!({"id": id, "name": name, "status": status}))
@@ -656,8 +740,8 @@ fn set_person(app: S<'_>, id: String, name: Option<String>) -> Res<()> {
 
 /// chat or ask, signed and addressed to one accepted person.
 #[tauri::command]
-async fn send(app: S<'_>, via: String, target: String, code: String, to: String, op: String, text: String) -> Res<Value> {
-    if !["chat", "ask"].contains(&op.as_str()) {
+async fn send(handle: AppHandle, app: S<'_>, via: String, target: String, code: String, to: String, op: String, text: String) -> Res<Value> {
+    if !["chat", "ask", "app"].contains(&op.as_str()) {
         return Err("unknown request".into());
     }
     let me = app.me()?;
@@ -667,11 +751,11 @@ async fn send(app: S<'_>, via: String, target: String, code: String, to: String,
     let reply = app.hosting.lock().await.as_ref().map(|h| json!({"port": h.info["port"], "code": h.info["code"]}));
     let mut req = json!({"op": op, "code": code, "from": app.settings().username, "text": text});
     // only a hotspot chat carries our own code, so the other side can answer
-    if op == "chat" && via == "hot" {
+    if op != "ask" && via == "hot" {
         req["reply"] = json!(reply);
     }
     me.sign_request(&mut req, &to);
-    over(&via, &target, req).await
+    over(&handle, &via, &target, req).await
 }
 
 #[tauri::command]
@@ -806,7 +890,10 @@ fn tray(handle: &AppHandle) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default().plugin(tauri_plugin_notification::init());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_orion_ble::init());
+    builder
         .setup(|app| {
             let sb = Sandbox::open(orion_dir(app)?)?;
             let settings: Settings = std::fs::read(sb.resolve("settings.json")?)
@@ -830,9 +917,17 @@ pub fn run() {
                 tray: Default::default(),
                 signed_in: Default::default(),
                 identity: Default::default(),
+                session: Default::default(),
+                boards: Default::default(),
+                cams: Default::default(),
             });
             app.manage(state.clone());
             stop_cli(&state);
+            if auth::stays_signed_in(&state.sb) {
+                if let Err(e) = open_session(&state) {
+                    eprintln!("stay signed in: {e}");
+                }
+            }
             #[cfg(target_os = "linux")]
             if let Some(w) = app.get_webview_window("main") {
                 allow_media(&w, state.clone());
@@ -867,7 +962,10 @@ pub fn run() {
             let handler: Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync> = Box::new(tauri::generate_handler![
             state, save_settings, set_access, term, ask, download_model, cancel_download, delete_model,
             import_file, read_file, host_start, host_stop, push_frame, stats, discover, send, send_file,
-            watch_start, watch_stop, bt_scan, peer_hello, set_person, speak, auth_state, register, login, logout
+            watch_start, watch_stop, nearby, bt_find, bt_connect, bt_link, peer_hello, set_person, speak, auth_state, register, login, logout,
+            more::model_chunk, more::ai_chats, more::ai_open, more::ai_delete, more::projects, more::project_load, more::project_save,
+            more::project_delete, more::data_load, more::data_save, more::notify, more::cam_start, more::cam_stop, more::board_scan,
+            more::board_open, more::board_close
         ]);
             move |invoke| {
                 let open = ["auth_state", "register", "login"].contains(&invoke.message.command());

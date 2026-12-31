@@ -6,6 +6,8 @@ use std::sync::mpsc;
 struct Job {
     model: PathBuf,
     turns: Vec<(String, String)>,
+    /// (projector file, encoded JPEG/PNG) for models that can see
+    picture: Option<(PathBuf, Vec<u8>)>,
     on_token: Box<dyn FnMut(&str) + Send>,
     reply: tokio::sync::oneshot::Sender<Result<String>>,
 }
@@ -29,11 +31,12 @@ impl Engine {
         &self,
         model: PathBuf,
         turns: Vec<(String, String)>,
+        picture: Option<(PathBuf, Vec<u8>)>,
         on_token: impl FnMut(&str) + Send + 'static,
     ) -> Result<String> {
         let (reply, rx) = tokio::sync::oneshot::channel();
         self.tx
-            .send(Job { model, turns, on_token: Box::new(on_token), reply })
+            .send(Job { model, turns, picture, on_token: Box::new(on_token), reply })
             .map_err(|_| anyhow!("model thread stopped"))?;
         rx.await.map_err(|_| anyhow!("the model failed while answering"))?
     }
@@ -86,7 +89,7 @@ fn run(rx: mpsc::Receiver<Job>) {
             }
         }
         let model = &loaded.as_ref().unwrap().1;
-        let out = generate(&backend, model, &job.turns, &mut job.on_token);
+        let out = generate(&backend, model, &job.turns, job.picture.as_ref(), &mut job.on_token);
         let _ = job.reply.send(out);
     }
 }
@@ -96,6 +99,7 @@ fn generate(
     backend: &llama_cpp_2::llama_backend::LlamaBackend,
     model: &llama_cpp_2::model::LlamaModel,
     turns: &[(String, String)],
+    picture: Option<&(PathBuf, Vec<u8>)>,
     on_token: &mut dyn FnMut(&str),
 ) -> Result<String> {
     use llama_cpp_2::context::params::LlamaContextParams;
@@ -107,6 +111,13 @@ fn generate(
     const BATCH: usize = 512;
     const MAX_NEW: usize = 768;
 
+    let mut turns = turns.to_vec();
+    if picture.is_some() {
+        if let Some(last) = turns.last_mut() {
+            last.1 = format!("{}\n{}", llama_cpp_2::mtmd::mtmd_default_marker(), last.1);
+        }
+    }
+    let turns = &turns;
     let chat: Vec<LlamaChatMessage> = turns
         .iter()
         .map(|(r, c)| LlamaChatMessage::new(r.clone(), c.replace('\0', "")))
@@ -136,7 +147,22 @@ fn generate(
     let mut ctx = model.new_context(backend, params)?;
     let mut batch = LlamaBatch::new(BATCH, 1);
     let mut pos = 0i32;
-    for (ci, chunk) in tokens.chunks(BATCH).enumerate() {
+    let mut used = tokens.len();
+    if let Some((projector, image)) = picture {
+        use llama_cpp_2::mtmd::{MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputText};
+        let params = MtmdContextParams { n_threads: threads, print_timings: false, ..Default::default() };
+        let mut eyes = MtmdContext::init_from_file(projector.to_str().ok_or_else(|| anyhow!("bad path"))?, model, &params)
+            .map_err(|e| anyhow!("the vision file does not fit this model: {e}"))?;
+        let bitmap = MtmdBitmap::from_buffer(&eyes, image, false).map_err(|e| anyhow!("could not read the picture: {e}"))?;
+        let text = MtmdInputText { text: prompt.clone(), add_special: true, parse_special: true };
+        let chunks = eyes.tokenize(text, &[&bitmap])?;
+        if chunks.total_tokens() + 16 >= CTX as usize {
+            return Err(anyhow!("the picture and message are too long for the model"));
+        }
+        used = chunks.total_tokens();
+        pos = chunks.eval_chunks(&mut eyes, &mut ctx, 0, 0, BATCH as i32, true)?;
+    }
+    for (ci, chunk) in tokens.chunks(BATCH).enumerate().filter(|_| picture.is_none()) {
         batch.clear();
         let last_chunk = (ci + 1) * BATCH >= tokens.len();
         for (i, t) in chunk.iter().enumerate() {
@@ -154,8 +180,9 @@ fn generate(
     ]);
     let mut bytes: Vec<u8> = Vec::new();
     let mut sent = 0usize;
-    for _ in 0..MAX_NEW.min(CTX as usize - tokens.len() - 1) {
-        let tok = sampler.sample(&ctx, batch.n_tokens() - 1);
+    for _ in 0..MAX_NEW.min(CTX as usize - used - 1) {
+        // -1 means the last output, wherever the prompt came from
+        let tok = sampler.sample(&ctx, -1);
         sampler.accept(tok);
         if vocab.is_eog(tok) {
             break;
@@ -200,7 +227,7 @@ mod model_tests {
         let p2 = pieces.clone();
         let engine = super::Engine::default();
         let turns = vec![("user".to_string(), "hello".to_string())];
-        let out = engine.chat(path, turns, move |_| *p2.lock().unwrap() += 1).await.unwrap();
+        let out = engine.chat(path, turns, None, move |_| *p2.lock().unwrap() += 1).await.unwrap();
         println!("{} chars, {} pieces", out.chars().count(), pieces.lock().unwrap());
         assert!(*pieces.lock().unwrap() > 0);
     }

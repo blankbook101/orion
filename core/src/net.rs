@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -36,6 +36,11 @@ pub struct HostConfig {
     pub events: EventFn,
     pub frames: broadcast::Sender<Frame>,
     pub identity: Arc<Identity>,
+    /// Handed over Bluetooth to accepted people so they can use Wi-Fi without
+    /// typing anything. It only allows chat and files, never AI or the stream.
+    pub link: String,
+    /// The TCP port in use, filled in by `host`.
+    pub port: AtomicU16,
 }
 
 /// Running host; dropping it closes the port and all connections.
@@ -58,6 +63,7 @@ struct Guard {
 pub async fn host(cfg: Arc<HostConfig>, port: u16, discovery: Option<u16>) -> Result<Host> {
     let listener = TcpListener::bind(("0.0.0.0", port)).await?;
     let port = listener.local_addr()?.port();
+    cfg.port.store(port, Ordering::Relaxed);
     let guard = Arc::new(Guard { bad: AtomicU32::new(0), since: Mutex::new(Instant::now()) });
     let mut tasks = Vec::new();
     if let Some(dp) = discovery {
@@ -116,7 +122,9 @@ async fn serve(s: TcpStream, peer: SocketAddr, cfg: Arc<HostConfig>, guard: Arc<
     if guard.bad.load(Ordering::Relaxed) >= 10 {
         return write_line(&mut w, &json!({"error": "too many wrong codes, wait a minute"})).await;
     }
-    if req["code"].as_str() != Some(cfg.code.as_str()) {
+    let code = req["code"].as_str().unwrap_or("");
+    let linked = code == cfg.link && matches!(req["op"].as_str(), Some("chat" | "app" | "file" | "hello"));
+    if code != cfg.code && !linked {
         guard.bad.fetch_add(1, Ordering::Relaxed);
         tokio::time::sleep(Duration::from_millis(500)).await;
         return write_line(&mut w, &json!({"error": "wrong pairing code"})).await;
@@ -184,11 +192,73 @@ fn admit(cfg: &HostConfig, req: &Value, must_be_accepted: bool) -> Result<String
     Ok(id)
 }
 
+/// `peer` value for requests that arrived over Bluetooth.
+pub const BLUETOOTH: &str = "bluetooth";
+
+/// One line received over Bluetooth, answered with one line (no newline).
+///
+/// There is no pairing code: turning visibility on is the invitation. A stranger
+/// can only learn who we are and ask to connect; everything else needs the owner
+/// to have accepted them.
+pub async fn bluetooth_line(cfg: &HostConfig, line: &[u8]) -> String {
+    let req: Value = serde_json::from_slice(line).unwrap_or_default();
+    let mut out = match req["op"].as_str() {
+        Some("hello" | "chat" | "app" | "ask") => respond(cfg, &req, BLUETOOTH).await,
+        Some("connect") => admit(cfg, &req, false).map(|id| {
+            let from = sender_name(&req);
+            let known = cfg.identity.accepted(&id);
+            let status = cfg.identity.status(&id, &from);
+            let kind = if known { "linked" } else { "request" };
+            (cfg.events)(json!({"kind":kind,"from":from,"id":id,"status":status,"via":BLUETOOTH}));
+            json!({"status": if known { "accepted" } else { "pending" }})
+        })
+        .unwrap_or_else(|e| json!({"error": e.to_string()})),
+        Some("link") => admit(cfg, &req, true)
+            .map(|_| json!({"addrs": local_addrs(cfg.port.load(Ordering::Relaxed)), "code": cfg.link}))
+            .unwrap_or_else(|e| json!({"error": e.to_string()})),
+        _ => json!({"error": "unknown request"}),
+    };
+    out["rid"] = req["rid"].clone();
+    out.to_string()
+}
+
+/// Turn a request into the line to send; `rid` pairs it with its reply.
+pub fn bluetooth_request(mut req: Value) -> (String, String) {
+    let rid = crate::token();
+    req["rid"] = json!(rid);
+    (format!("{req}\n"), rid)
+}
+
+/// The reply to `rid`, or `None` for a line meant for someone else (a host
+/// notifies every device connected to it).
+pub fn bluetooth_reply(line: &[u8], rid: &str) -> Option<Result<Value>> {
+    let v: Value = serde_json::from_slice(line).ok()?;
+    (v["rid"].as_str() == Some(rid)).then(|| check(v))
+}
+
+/// This device's IPv4 addresses as `ip:port`, hotspot and Wi-Fi ones first.
+pub fn local_addrs(port: u16) -> Vec<String> {
+    let mut found: Vec<(bool, String)> = if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|i| match i.ip() {
+            std::net::IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_link_local() => {
+                Some((!ip.is_private(), format!("{ip}:{port}")))
+            }
+            _ => None,
+        })
+        .collect();
+    found.sort();
+    found.into_iter().map(|f| f.1).take(6).collect()
+}
+
 /// The one-line requests, shared by hotspot and Bluetooth. The caller has
 /// already checked the pairing code.
 pub async fn respond(cfg: &HostConfig, req: &Value, peer: &str) -> Value {
     let from = sender_name(req);
-    let text: String = req["text"].as_str().unwrap_or("").chars().take(4000).collect();
+    // app data carries a small profile picture, so it may be longer than a message
+    let cap = if req["op"] == "app" { 12_000 } else { 4000 };
+    let text: String = req["text"].as_str().unwrap_or("").chars().take(cap).collect();
     let out: Result<Value> = async {
         match req["op"].as_str() {
             Some("hello") => {
@@ -200,8 +270,15 @@ pub async fn respond(cfg: &HostConfig, req: &Value, peer: &str) -> Value {
                 (cfg.events)(json!({"kind":"chat","from":from,"id":id,"text":text,"peer":peer,"reply":req["reply"]}));
                 Ok(json!({"ok":true}))
             }
+            // invites, game moves, scores and profile pictures
+            Some("app") => {
+                let id = admit(cfg, req, true)?;
+                (cfg.events)(json!({"kind":"app","from":from,"id":id,"text":text,"peer":peer,"reply":req["reply"]}));
+                Ok(json!({"ok":true}))
+            }
             Some("ask") => {
-                let id = admit(cfg, req, false)?;
+                // over Bluetooth there is no pairing code, so only accepted people may ask
+                let id = admit(cfg, req, peer == BLUETOOTH)?;
                 let who = format!("{from} ({})", &id[id.len() - 4..]);
                 Ok(json!({"text": (cfg.ask)(who, text).await?}))
             }
@@ -297,6 +374,69 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn bluetooth_connect_accept_then_wifi_file() {
+        let dir = |t: &str| Sandbox::open(std::env::temp_dir().join(format!("orion-bt-{t}-{}", crate::token()))).unwrap();
+        let (sa, sb) = (dir("a"), dir("b"));
+        let a = Identity::load_or_create(&sa).unwrap();
+        let b = Arc::new(Identity::load_or_create(&sb).unwrap());
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let log = seen.clone();
+        let cfg = Arc::new(HostConfig {
+            name: "B".into(),
+            code: "123456".into(),
+            link: "wifi-link".into(),
+            port: Default::default(),
+            sandbox: sb.clone(),
+            events: Arc::new(move |v| log.lock().unwrap().push(v)),
+            ask: Arc::new(|_, t| Box::pin(async move { Ok(format!("echo {t}")) })),
+            frames: broadcast::channel(2).0,
+            identity: b.clone(),
+        });
+        let h = host(cfg.clone(), 0, None).await.unwrap();
+
+        // one Bluetooth round trip, without the radio
+        async fn bt(cfg: &HostConfig, req: Value) -> Result<Value> {
+            let (line, rid) = bluetooth_request(req);
+            let reply = bluetooth_line(cfg, line.as_bytes()).await;
+            assert!(bluetooth_reply(reply.as_bytes(), "someone else").is_none());
+            bluetooth_reply(reply.as_bytes(), &rid).unwrap()
+        }
+        let signed = |op: &str, text: &str| {
+            let mut m = json!({"op":op,"from":"A","text":text});
+            a.sign_request(&mut m, &b.id());
+            m
+        };
+
+        let who = bt(&cfg, json!({"op":"hello","nonce":"n"})).await.unwrap();
+        assert_eq!(Identity::check_hello(&who, "n").unwrap(), (b.id(), "B".into()));
+        for op in ["chat", "ask", "link"] {
+            assert!(bt(&cfg, signed(op, "hi")).await.is_err(), "{op} before accept");
+        }
+        assert!(bt(&cfg, json!({"op":"connect","from":"A"})).await.is_err(), "unsigned");
+        assert_eq!(bt(&cfg, signed("connect", "")).await.unwrap()["status"], "pending");
+        assert_eq!(seen.lock().unwrap().last().unwrap()["kind"], "request");
+
+        b.set_person(&a.id(), Some("A")).unwrap();
+        assert_eq!(bt(&cfg, signed("connect", "")).await.unwrap()["status"], "accepted");
+        bt(&cfg, signed("chat", "hi")).await.unwrap();
+        assert_eq!(seen.lock().unwrap().last().unwrap()["text"], "hi");
+        assert_eq!(bt(&cfg, signed("ask", "q")).await.unwrap()["text"], "echo q");
+
+        let link = bt(&cfg, signed("link", "")).await.unwrap();
+        assert_eq!(link["code"], "wifi-link");
+        let addr = format!("127.0.0.1:{}", h.port);
+        let file = sa.new_file("chat", "p.txt").unwrap();
+        std::fs::write(&file, b"over wifi").unwrap();
+        send_file(&a, &b.id(), &addr, "wifi-link", "A", &file).await.unwrap();
+        assert_eq!(seen.lock().unwrap().last().unwrap()["kind"], "file");
+        // the Wi-Fi link must not open the stream or the AI
+        assert!(watch(&addr, "wifi-link", "A", |_, _| {}).await.is_err());
+        let mut ask = signed("ask", "q");
+        ask["code"] = json!("wifi-link");
+        assert!(request(&addr, ask).await.is_err());
+    }
+
+    #[tokio::test]
     async fn chat_ask_file_stream() {
         let root = std::env::temp_dir().join(format!("orion-net-{}", crate::token()));
         let sandbox = Sandbox::open(root.join("host")).unwrap();
@@ -307,7 +447,7 @@ mod tests {
         let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
         let s2 = seen.clone();
         let cfg = Arc::new(HostConfig {
-            name: "h".into(), code: "123456".into(), sandbox: sandbox.clone(), frames: frames.clone(),
+            name: "h".into(), code: "123456".into(), link: "l".into(), port: Default::default(), sandbox: sandbox.clone(), frames: frames.clone(),
             identity: host_id.clone(),
             ask: Arc::new(|_, t| Box::pin(async move { Ok(format!("echo {t}")) })),
             events: Arc::new(move |v| s2.lock().unwrap().push(v)),
