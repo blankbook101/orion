@@ -6,6 +6,6 @@
  await refresh();const s=S.settings;
  q('#name').value=s.username;setName(s.username);q('#net').checked=s.internet;q('#choose').checked=s.choose;q('#idle').value=String(s.idle);q('#vol').value=bgm.volume=s.volume;
  theme(s.theme);showAccess(S.access);setWall(s.background);setMusic(s.music);
- await socialStart();gamesStart();aiStart();projectStart();
+ await socialStart();gamesStart();stageStartUp();aiStart();projectStart();
  if(S.mobile)q('#tform').parentElement.hidden=true;
  msg('ai','Hello '+user+'. Ask me something, or tap Grant access for voice, vision and the terminal.')})();

@@ -3196,7 +3196,7 @@ dependencies = [
 
 [[package]]
 name = "orion-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3208,13 +3208,14 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-notification",
  "tauri-plugin-orion-ble",
+ "time",
  "tokio",
  "webkit2gtk",
 ]
 
 [[package]]
 name = "orion-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -4869,7 +4870,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-orion-ble"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",

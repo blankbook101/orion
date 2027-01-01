@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Carrom</title>
+<link rel="stylesheet" href="carrom.css"></head>
+<body>
+<div id="app">
+ <header><button id="exit" aria-label="Exit">✕</button><div class="team" id="t0"><i class="coin w"></i><div><b></b><small></small></div></div><div class="team" id="t1"><i class="coin b"></i><div><b></b><small></small></div></div></header>
+ <main><canvas id="board"></canvas></main>
+ <footer><div id="status">Carrom</div><label id="slideRow">Move striker<input type="range" id="slide" min="0" max="1000" value="500"></label></footer>
+</div>
+<div class="ov" id="menu"><div class="card"><h1>CARROM</h1><p>Slide the striker along your line, then pull back anywhere on the board and let go.</p>
+ <button class="go" data-mode="2">1 v 1 against a bot</button><button class="go" data-mode="4">2 v 2 with bots</button>
+ <div class="seg" id="skill"><button data-s="0">Easy</button><button data-s="1" class="on">Medium</button><button data-s="2">Hard</button></div>
+ <button class="go alt" id="online">Play with friends</button><button class="go alt" id="back">Exit</button></div></div>
+<div class="ov" id="over" hidden><div class="card"><h1 id="winTitle"></h1><p id="winSub"></p><button class="go" id="again">Play again</button><button class="go alt" id="leave">Exit</button></div></div>
+<script src="common.js"></script><script src="carrom.js"></script></body></html>

@@ -201,6 +201,49 @@ pub async fn notify(handle: AppHandle, title: String, body: String) -> Res<()> {
         .map_err(err)
 }
 
+/// A reminder that arrives even if Orion is closed. Phones only: desktop has no scheduler.
+#[tauri::command]
+pub async fn notify_at(handle: AppHandle, title: String, body: String, in_ms: u64) -> Res<()> {
+    #[cfg(mobile)]
+    {
+        use tauri_plugin_notification::{NotificationExt, PermissionState, Schedule};
+        let n = handle.notification();
+        if n.permission_state().map_err(err)? != PermissionState::Granted {
+            n.request_permission().map_err(err)?;
+        }
+        let wait = std::time::Duration::from_millis(in_ms.clamp(60_000, 7 * 86_400_000));
+        n.builder()
+            .id(4771)
+            .title(title.chars().take(64).collect::<String>())
+            .body(body.chars().take(200).collect::<String>())
+            .schedule(Schedule::At {
+                date: time::OffsetDateTime::now_utc() + wait,
+                repeating: false,
+                allow_while_idle: true,
+            })
+            .show()
+            .map_err(err)?;
+    }
+    #[cfg(not(mobile))]
+    let _ = (handle, title, body, in_ms);
+    Ok(())
+}
+
+/// Turn the phone's screen for a game. Does nothing elsewhere.
+#[tauri::command]
+pub async fn orient(handle: AppHandle, mode: String) -> Res<()> {
+    #[cfg(target_os = "android")]
+    tauri::async_runtime::spawn_blocking(move || {
+        tauri_plugin_orion_ble::call(&handle, "orient", serde_json::json!({ "mode": mode }))
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)?;
+    #[cfg(not(target_os = "android"))]
+    let _ = (handle, mode);
+    Ok(())
+}
+
 // ---------- video from a board ----------
 
 #[tauri::command]

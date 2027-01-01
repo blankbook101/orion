@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>HV Adventure</title>
+<link rel="stylesheet" href="hv.css">
+</head>
+<body>
+<canvas id="game"></canvas>
+<canvas id="tunnel"></canvas><div id="vig"></div><div id="dmg"></div><div id="fader"></div><div id="lbT"></div><div id="lbB"></div>
+<div id="markers"></div>
+<div id="cross"><div class="ring"></div><div class="dot"></div><div class="tick t1"></div><div class="tick t2"></div><div class="tick t3"></div><div class="tick t4"></div><div id="hitmark"><i></i><i></i></div></div>
+<div id="ti"><div id="tiName"></div><div id="tiDist"></div><div id="tiHpW"><div id="tiHp"></div></div></div>
+
+<header id="topbar">
+ <div class="brand">
+  <svg width="27" height="27" viewBox="0 0 30 30" fill="none"><defs><linearGradient id="lg" x1="0" y1="0" x2="30" y2="30" gradientUnits="userSpaceOnUse"><stop style="stop-color:var(--g1)"/><stop offset=".55" style="stop-color:var(--g3)"/><stop offset="1" style="stop-color:var(--g4)"/></linearGradient></defs><circle cx="15" cy="15" r="8.5" stroke="url(#lg)" stroke-width="1.8"/><ellipse cx="15" cy="15" rx="13.5" ry="4.5" stroke="url(#lg)" stroke-width="1.3" transform="rotate(-18 15 15)"/><circle cx="15" cy="15" r="2.4" style="fill:var(--g4)"/><path d="M15 3.5v3M15 23.5v3" style="stroke:var(--g2)" stroke-width="1.4" stroke-linecap="round"/></svg>
+  <div><div class="bn">HV ADVENTURE</div><div class="bs">charted skies · cosmic events</div></div>
+ </div>
+ <span id="coopChip"></span>
+ <span id="spp">0 SPP</span>
+ <button class="tb" id="bCodex" title="Encyclopedia (K)">📖<span class="badge" id="codexBadge">0</span></button>
+ <button class="tb" id="bSound" title="Sound">🔊</button>
+ <button class="tb" id="bPause" title="Menu (Esc)">⏸</button>
+ <button class="tb" id="bExit" title="Back to Orion">✕</button>
+</header>
+
+<div id="hud">
+ <div class="cl" id="bars">
+  <div class="bar"><div class="fill" id="hullFill"></div><div class="lbl"><span>HULL</span><span id="hullTxt">100</span></div></div>
+  <div class="bar"><div class="fill" id="shieldFill"></div><div class="lbl"><span>SHIELD</span><span id="shieldTxt">40</span></div></div>
+  <div id="lvlRow"><span id="lvlChip">LV 1</span><div id="xpBar"><div id="xpFill"></div></div></div>
+  <div id="crewChips"></div>
+ </div>
+ <div class="cl" id="center"><div id="sysName">AUREL REACH</div><div id="galName">Aurel Reach</div><div id="objText">◆ <b>Objective</b> — …</div></div>
+ <div class="cl" id="right">
+  <div id="resRow">
+   <span class="res" id="rCredits"><span class="ico">◈</span><span id="vCredits">0</span></span>
+   <span class="res" id="rAlloys"><span class="ico">⬡</span><span id="vAlloys">0</span></span>
+   <span class="res" id="rCrystals"><span class="ico">✦</span><span id="vCrystals">0</span></span>
+   <span class="res" id="rFuel"><span class="ico">▲</span><span id="vFuel">0</span></span>
+  </div>
+  <div id="hudBtns"><button class="tb" id="bMap" title="Star map (M)">🗺</button><button class="tb" id="bDrive" title="Warp drive (G)">⟿<b id="vDrive">0</b></button></div>
+  <div id="radarWrap"><canvas id="radar" width="224" height="224"></canvas></div>
+ </div>
+ <div id="bossBar"><div id="bossName"></div><div id="bossTrack"><div id="bossFill"></div></div><div id="bossPips"><i class="on"></i><i></i><i></i></div></div>
+ <div id="comms"></div>
+ <div id="prompt"><span class="key" id="promptKey">E</span><span id="promptTxt"></span><div id="scanTrack"><div id="scanFill"></div></div></div>
+ <div id="flight">
+  <span id="pulseChip">PULSE DRIVE</span>
+  <div id="heatWrap"><div id="heatFill"></div></div>
+  <div id="spdRow"><span id="spdVal">0</span><span id="spdUnit">u/s</span></div>
+ </div>
+ <div id="hintBar"><b>MOUSE</b> steer · <b>WASD</b> fly · <b>SPACE</b> boost · <b>SHIFT</b> pulse · <b>LMB</b> fire · <b>E</b> scan/dock · <b>G</b> warp drive · <b>M</b> map · <b>K</b> encyclopedia</div>
+</div>
+<div id="saveDot">● SAVED</div>
+
+<div id="touchUI">
+ <div id="joyBase"><div id="joyKnob"></div></div>
+ <button class="tbtn" id="btnFire">FIRE</button>
+ <button class="tbtn" id="btnBoost">BOOST</button>
+ <button class="tbtn" id="btnPulse">PULSE</button>
+ <button class="tbtn" id="btnAct">SCAN</button>
+</div>
+
+<div class="ov show" id="title">
+ <div class="panel">
+  <div class="tE">Uncharted systems · cosmic events · one warp a day</div>
+  <h1 class="tL">HV</h1>
+  <div class="tL2">A D V E N T U R E</div>
+  <p class="tT">Fly, fight and survey worlds no chart has named. Once a day your <em>warp drive</em> throws you to a supernova, a black hole or something rarer.</p>
+  <div class="tBtns"><button class="btn primary" id="bContinue" style="display:none">▶ CONTINUE</button><button class="btn primary" id="bNew">✦ NEW EXPEDITION</button></div>
+  <div id="newConfirm"><span>Overwrite your saved expedition?</span><button class="btn small danger" id="bNewYes">Overwrite</button><button class="btn small" id="bNewNo">Cancel</button></div>
+  <div class="tBtns"><button class="btn" id="bCoopT">👥 CO-OP (same Wi-Fi or hotspot)</button><button class="btn" id="bLeave">✕ BACK TO ORION</button></div>
+  <div class="tSet">
+   <div class="grp"><span>Difficulty</span><div class="seg" id="segDiff"><button data-d="0">Cadet</button><button data-d="1" class="on">Pilot</button><button data-d="2">Veteran</button></div></div>
+   <div class="grp"><span>Quality</span><div class="seg" id="segQual"><button data-q="auto" class="on">Auto</button><button data-q="low">Low</button><button data-q="med">Med</button><button data-q="high">High</button></div></div>
+  </div>
+ </div>
+</div>
+
+<div class="ov" id="map"><div class="panel">
+ <div class="phead"><div><h2>STAR MAP</h2><div class="sub">Three galaxies · then the frontier</div></div><button class="xbtn" id="mapX">✕</button></div>
+ <div id="mapBody">
+  <div id="mapSvgWrap"><svg id="mapSvg" viewBox="0 0 1000 560"></svg></div>
+  <div id="mapInfo">
+   <div id="miGal">—</div><div id="miName">Select a system</div><div id="miType" class="dim">—</div>
+   <div id="miDesc">Tap a star to plot a course.</div>
+   <div id="miThreat"></div><div id="miCost"></div><div id="miNote"></div>
+   <button class="btn primary" id="bWarp" disabled>⟿ JUMP</button>
+  </div>
+ </div>
+ <div id="mapLegend"><span>⌂ HOME</span><span>☠ SOVEREIGN</span><span>✦ FRONTIER</span><span>🔒 LOCKED</span><span>dots = worlds</span></div>
+</div></div>
+
+<div class="ov" id="dock"><div class="panel">
+ <div class="phead"><div><h2 id="dockName">DOCK</h2><div class="sub">Refit · Upgrades · Crew · Provisions</div></div><button class="xbtn" id="dockX">✕</button></div>
+ <div id="dockTabs"><button data-t="refit" class="on">REFIT</button><button data-t="ups">UPGRADES</button><button data-t="crew">CREW</button></div>
+ <div class="pbody" id="dockBody"></div>
+</div></div>
+
+<div class="ov" id="codex"><div class="panel">
+ <div class="phead">
+  <div id="cxHead"><div><h2>✦ ENCYCLOPEDIA</h2><div class="sub">Worlds you surveyed · events you witnessed</div></div>
+   <div id="cxStats"></div></div>
+  <button class="xbtn" id="codexX">✕</button>
+ </div>
+ <div id="cxTools">
+  <div id="cxTabs"><button data-t="planets" class="on">PLANETS</button><button data-t="events">EVENTS</button></div>
+  <input id="cxSearch" type="text" placeholder="Search…" autocomplete="off">
+  <div id="cxChips"></div>
+ </div>
+ <div id="cxBody">
+  <div id="cxList"></div>
+  <div id="cxDetail"></div>
+ </div>
+ <div id="cxFoot">Every new system adds worlds. <b>Rarer events take luck and patience.</b></div>
+</div></div>
+
+<div class="ov" id="pause"><div class="panel">
+ <div class="phead"><div><h2>EXPEDITION LOG</h2><div class="sub">Paused · autosaved</div></div><button class="xbtn" id="pauseX">✕</button></div>
+ <div class="pbody">
+  <div class="setRow"><span>Difficulty</span><div class="seg" id="pDiff"><button data-d="0">Cadet</button><button data-d="1">Pilot</button><button data-d="2">Veteran</button></div></div>
+  <div class="setRow"><span>Quality</span><div class="seg" id="pQual"><button data-q="auto">Auto</button><button data-q="low">Low</button><button data-q="med">Med</button><button data-q="high">High</button></div></div>
+  <div class="setRow"><span>Render core</span><div class="seg" id="pRender"><button data-m="raster">Raster</button><button data-m="rt">Ray traced</button><button data-m="pt">Path traced</button></div></div>
+  <div class="setRow"><span>Sound</span><div class="seg" id="pAudio"><button data-a="1">On</button><button data-a="0">Muted</button></div></div>
+  <div class="statGrid" id="pauseStats"></div><div id="pauseCrew" style="margin-bottom:12px"></div>
+  <button class="btn primary" id="bResume" style="width:100%">▶ RESUME FLIGHT</button>
+  <button class="btn" id="bCoop" style="width:100%;margin-top:9px">👥 Co-op: invite or leave</button>
+  <div style="display:flex;gap:8px;margin-top:9px"><button class="btn" id="bSaveNow" style="flex:1">💾 Save</button><button class="btn danger" id="bRestart" style="flex:1">↺ Restart</button><button class="btn" id="bQuit" style="flex:1">⌂ Title</button></div>
+  <div id="confirmRestart"><span>Erase this expedition?</span><button class="btn small danger" id="bRestartYes">Erase</button><button class="btn small" id="bRestartNo">Keep</button></div>
+ </div>
+</div></div>
+
+<div class="ov" id="death"><div class="panel">
+ <h2>SHIP LOST</h2>
+ <p class="dim" style="font-size:12.5px;line-height:1.7;padding:0 22px">Your hull breached in the deep. A beacon caught the escape pod.<br><span class="warn">−20% credits salvaged.</span> Your encyclopedia is safe.</p>
+ <div style="padding:20px"><button class="btn primary" id="bRespawn">⟲ RESPAWN</button></div>
+</div></div>
+
+<div class="ov" id="end"><div class="panel"><div class="pbody" style="text-align:center">
+ <div id="relicRow"></div><h2>THE GALAXY REMEMBERS</h2>
+ <p class="dim" style="font-size:12.5px;line-height:1.7">Three sovereigns broken. The lanes are safe, and the frontier has no edge.</p>
+ <div class="statGrid" id="endStats"></div>
+ <div style="display:flex;gap:9px;justify-content:center;flex-wrap:wrap"><button class="btn primary" id="bEndContinue">✦ KEEP EXPLORING</button><button class="btn" id="bEndCodex">📖 ENCYCLOPEDIA</button></div>
+</div></div></div>
+
+<div id="banner"><div id="bannerTitle"></div><div id="bannerSub"></div></div>
+<div id="toast"></div>
+<div id="veil"><div class="spin"></div><p id="veilMsg">linking renderer…</p></div>
+<div class="ov" id="warp"><div class="panel">
+ <div class="phead"><div><h2>⟿ WARP DRIVE</h2><div class="sub">One new charge every day</div></div><button class="xbtn" id="warpX">✕</button></div>
+ <div class="pbody">
+  <div id="wBig"><b id="wCharges">0</b><span>charges ready</span></div>
+  <p id="wNext" class="dim"></p>
+  <div id="wOdds"></div>
+  <button class="btn primary" id="wGo" style="width:100%">⟿ ENGAGE WARP DRIVE</button>
+ </div>
+</div></div>
+<div id="evHud">
+ <div id="evTop"><span id="evTier"></span><h2 id="evName"></h2></div>
+ <div id="evBottom"><div id="evTrack"><div id="evBar"></div></div><p id="evNote"></p><button class="btn primary" id="evBack" disabled>⟲ RETURN TO SHIP</button><small>drag to look around</small></div>
+</div>
+<div id="rotate">↻<br>Turn your device sideways to fly</div>
+<script src="../three.min.js"></script>
+<script src="common.js"></script>
+<script src="warp.js"></script>
+<script src="hv.js"></script>
+<script src="hv-universe.js"></script>
+<script src="hv-events.js"></script>
+<script src="hv-net.js"></script>
+<script src="hv-boot.js"></script>
+</body>
+</html>

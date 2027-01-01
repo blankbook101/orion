@@ -75,13 +75,14 @@
 </div></section>
 
 <section><div class="wrap" style="align-items:center">
+ <div class="card" id="arcade" style="width:100%"><h3>Games</h3><button data-game="hv"><b>🚀 HV Adventure</b><small id="warpline"></small></button><button data-game="carrom"><b>🎯 Carrom</b><small>1 v 1 or 2 v 2 · bots or friends</small></button><button data-game="poly"><b>🔷 Polysphere</b><small>Offline · endless puzzles</small></button></div>
  <div class="row"><h2 id="gtitle">Tetris · Endless</h2><span class="tag">score <b id="score">0</b></span><span class="tag">lines <b id="lines">0</b></span><span class="tag">level <b id="lvl">1</b></span></div>
  <div id="vs" class="card" hidden></div>
  <div id="solo" class="col">
   <canvas id="tet" width="300" height="600"></canvas>
   <div class="row" style="justify-content:center"><button id="gexit">Exit</button><button id="gstart" class="p">Start</button><button id="gpause">Pause</button><button id="gcont">Continue</button></div>
   <div class="mut">Swipe sideways to move, tap to turn, swipe down to drop.</div></div>
- <div class="card" id="friendsplay" style="width:100%"><h3>Play with friends</h3><select id="gkind"><option value="tetris:1">Tetris · 1 v 1</option><option value="tetris:2">Tetris · 2 v 2</option><option value="ttt:1">Tic-tac-toe · 1 v 1</option><option value="ttt:2">Tic-tac-toe · 2 v 2</option><option value="rps:1">Rock paper scissors · 1 v 1</option></select>
+ <div class="card" id="friendsplay" style="width:100%"><h3>Play with friends</h3><select id="gkind"><option value="tetris:1">Tetris · 1 v 1</option><option value="tetris:2">Tetris · 2 v 2</option><option value="ttt:1">Tic-tac-toe · 1 v 1</option><option value="ttt:2">Tic-tac-toe · 2 v 2</option><option value="rps:1">Rock paper scissors · 1 v 1</option><option value="carrom:0">Carrom · 2 to 4 players</option><option value="hv:0">HV Adventure · co-op, up to 4</option></select>
   <div class="row" id="gwho" style="margin-top:9px"></div><div class="row" style="margin-top:9px"><button class="p" id="ginvite">Send invite</button></div><p class="mut" id="gstatus" style="margin-top:6px"></p></div>
  <div class="card" style="width:100%"><h3>Leaderboard</h3><div id="board"></div></div>
 </div></section>
@@ -131,6 +132,8 @@
 <script src="app.js"></script>
 <script src="social.js"></script>
 <script src="games.js"></script>
+<script src="games/warp.js"></script>
+<script src="stage.js"></script>
 <script src="aichat.js"></script>
 <script src="starters.js"></script>
 <script src="project.js"></script>

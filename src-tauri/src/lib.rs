@@ -964,7 +964,7 @@ pub fn run() {
             import_file, read_file, host_start, host_stop, push_frame, stats, discover, send, send_file,
             watch_start, watch_stop, nearby, bt_find, bt_connect, bt_link, peer_hello, set_person, speak, auth_state, register, login, logout,
             more::model_chunk, more::ai_chats, more::ai_open, more::ai_delete, more::projects, more::project_load, more::project_save,
-            more::project_delete, more::data_load, more::data_save, more::notify, more::cam_start, more::cam_stop, more::board_scan,
+            more::project_delete, more::data_load, more::data_save, more::notify, more::notify_at, more::orient, more::cam_start, more::cam_stop, more::board_scan,
             more::board_open, more::board_close
         ]);
             move |invoke| {

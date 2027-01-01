@@ -29,8 +29,8 @@ async function setAvatar(v){await save({avatar:v});showMyFace();refreshFaces();O
 const queues={},handlers={},pending={};
 const onApp=(type,fn)=>handlers[type]=fn;
 /* Bluetooth is slow, so a newer score or board replaces one still waiting to go */
-function sendApp(id,data){const fresh=data.t==='s'||(data.t==='g'&&data.move.score!==undefined&&!data.move.over);
- const key=fresh?id+data.t+data.m:null;if(key&&pending[key]){pending[key].data=data;return pending[key].run}
+function sendApp(id,data){const fresh=data.t==='s'||!!data.f||(data.t==='g'&&data.move.score!==undefined&&!data.move.over);
+ const key=fresh?id+data.t+(data.f||'')+data.m:null;if(key&&pending[key]){pending[key].data=data;return pending[key].run}
  const item={data},run=(queues[id]||Promise.resolve()).catch(()=>{}).then(()=>{if(key&&pending[key]===item)delete pending[key];return deliver(id,'app',JSON.stringify(item.data))});
  if(key){item.run=run;pending[key]=item}queues[id]=run;return run}
 const shared={};

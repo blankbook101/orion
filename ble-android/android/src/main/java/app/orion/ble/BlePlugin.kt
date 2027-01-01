@@ -3,6 +3,7 @@ package app.orion.ble
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
@@ -62,6 +63,11 @@ class ReplyArgs {
 class ExchangeArgs {
     lateinit var device: String
     lateinit var line: String
+}
+
+@InvokeArg
+class OrientArgs {
+    var mode: String = "any"
 }
 
 @InvokeArg
@@ -423,6 +429,22 @@ class BlePlugin(private val activity: Activity) : Plugin(activity) {
             val device = found[args.device] ?: throw IllegalStateException("That device is no longer in range")
             val reply = synchronized(linking) { talk(device, args.line) }
             JSObject().apply { put("line", reply) }
+        }
+    }
+
+    // ---------- games ----------
+
+    /** Turn the screen to suit the game being played. */
+    @Command
+    fun orient(invoke: Invoke) {
+        val mode = invoke.parseArgs(OrientArgs::class.java).mode
+        activity.runOnUiThread {
+            activity.requestedOrientation = when (mode) {
+                "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+            invoke.resolve(JSObject())
         }
     }
 

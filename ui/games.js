@@ -4,7 +4,7 @@ const C=q('#tet').getContext('2d'),GOLD=['#c99a14','#e6bd3d','#a87b08','#d8ac28'
 /* state: 'idle' before Start, 'run', 'pause', 'over' */
 const T={state:'idle',score:0,lines:0,g:null,p:null,last:0,acc:0,bag:[]};
 const empty=()=>Array.from({length:20},()=>Array(10).fill(0));
-const gameRunning=()=>T.state==='run';
+const gameRunning=()=>T.state==='run'||!!window.stageOpen;
 function spawn(){if(!T.bag.length)T.bag=[0,1,2,3,4,5,6].sort(()=>Math.random()-.5);const i=T.bag.pop();T.p={m:SH[i],c:i+1,x:3,y:0};if(hit(T.p))eliminated()}
 const hit=(p,m=p.m,x=p.x,y=p.y)=>m.some((r,j)=>r.some((v,i)=>v&&(x+i<0||x+i>9||y+j>19||T.g[y+j][x+i])));
 const move=(dx,dy)=>hit(T.p,T.p.m,T.p.x+dx,T.p.y+dy)?false:(T.p.x+=dx,T.p.y+=dy,true);
@@ -44,7 +44,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)pauseGame()
   if(quick&&dy>cv.clientWidth/5&&dy>Math.abs(dx))key('s');else if(!at.moved&&Math.hypot(dx,dy)<10)key('u');at=null});
  cv.addEventListener('pointercancel',()=>at=null)}
 addEventListener('keydown',e=>{if(!q('#ss').classList.contains('off')){if(!loading&&(e.key==='Escape'||!(playing||noLogo||e.key==='Tab'||e.target.closest('#sstools'))))hideSS();return}
- if(page!==4||/INPUT|SELECT/.test(e.target.tagName))return;if(e.key==='p'||e.key==='P')return T.state==='run'?pauseGame():q('#gcont').click();
+ if(window.stageOpen||page!==4||/INPUT|SELECT/.test(e.target.tagName))return;if(e.key==='p'||e.key==='P')return T.state==='run'?pauseGame():q('#gcont').click();
  const k={ArrowLeft:'l',ArrowRight:'r',ArrowUp:'u',ArrowDown:'d',' ':'s'}[e.key];if(k){e.preventDefault();key(k)}});
 
 /* leaderboard: each device shares its own best with the people it connects to */
@@ -62,32 +62,37 @@ function showBoard(){const b=q('#board');b.textContent='';if(!S)return;
    The one who invites is the referee: everyone else sends moves to them and
    they send the state back, so two teams never disagree. */
 let match=null,invited=new Set();
-const GAMES={tetris:'Tetris',ttt:'Tic-tac-toe',rps:'Rock paper scissors'};
-const status=t=>q('#gstatus').textContent=t;
+const GAMES={tetris:'Tetris',ttt:'Tic-tac-toe',rps:'Rock paper scissors',carrom:'Carrom',hv:'HV Adventure'};
+/* these two run full screen and take one to three friends */
+const STAGE=['carrom','hv'];
+const status=t=>{q('#gstatus').textContent=t;window.stageSay?.(t)};
 function showWho(){const box=q('#gwho');box.textContent='';const ids=Object.keys(people);invited=new Set([...invited].filter(i=>ids.includes(i)));
  if(!ids.length)box.append(el('span','Accept someone in Chat first, then invite them here.','mut'));
  ids.forEach(id=>{const b=el('button',people[id],invited.has(id)?'on':'');b.prepend(face(id,22));b.onclick=()=>{invited.has(id)?invited.delete(id):invited.add(id);showWho()};box.append(b)})}
 const others=()=>match.players.filter(p=>p.id!==S.id);
 const tell=(id,data)=>sendApp(id,{...data,m:match.id}).catch(e=>{console.warn(e);status(`Could not reach ${people[id]||'a player'}: ${e}`);throw e});
 const toAll=data=>others().forEach(p=>tell(p.id,data).catch(()=>{}));
-q('#ginvite').onclick=async()=>{if(match)return status('Finish the current game first (Exit).');
- const [game,size]=q('#gkind').value.split(':'),need=size*2-1,ids=[...invited];
- if(ids.length!==need)return status(`Pick ${need} ${need>1?'people':'person'} for this game.`);
+q('#ginvite').onclick=()=>invite(q('#gkind').value.split(':')[0],[...invited]);
+async function invite(game,ids){
+ if(match)return status('Finish the current game first (Exit).');
+ const big=STAGE.includes(game),need=big?0:(+q('#gkind').value.split(':')[1])*2-1;
+ if(big?ids.length<1||ids.length>3:ids.length!==need)return status(big?'Pick one to three people.':`Pick ${need} ${need>1?'people':'person'} for this game.`);
  pauseGame();stash();
  /* replies need a way back to us */
  await startHost().catch(e=>console.warn(e));if(match)return;
  /* teams alternate: you and the third pick against the others */
- const players=[{id:S.id,name:user,team:0},...ids.map((id,i)=>({id,name:people[id],team:(i+1)%2}))];
+ const players=[{id:S.id,name:user},...ids.map(id=>({id,name:people[id]}))].map((p,i)=>({...p,team:i%2,side:ids.length===1?i*2:i}));
  match={id:S.id.slice(0,4)+Date.now().toString(36),game,host:S.id,players,waiting:new Set(ids),started:false};buttons();
+ if(big)openStage(game);
  status('Invite sent. Waiting for them to accept…');const m=match;
- for(const id of ids)tell(id,{t:'inv',game,players}).catch(()=>{if(match===m)endMatch('Could not send the invite.')});
- setTimeout(()=>{if(match===m&&!m.started){toAll({t:'quit'});endMatch('Nobody answered the invite.')}},90000)};
+ for(const id of ids)tell(id,{t:'inv',game,players}).catch(e=>{if(match===m)endMatch(`Could not send the invite: ${e}`)});
+ setTimeout(()=>{if(match===m&&!m.started){toAll({t:'quit'});endMatch('Nobody answered the invite.')}},90000)}
 onApp('inv',(id,from,d)=>{const players=Array.isArray(d.players)?d.players.slice(0,4):[];
  if(!GAMES[d.game]||!players.some(p=>p.id===S.id))return;const reply=ok=>sendApp(id,{t:'ans',m:d.m,ok}).catch(e=>status(String(e)));
  if(match||!q('#invite').hidden)return reply(false);
- notify(from,`invites you to ${GAMES[d.game]}`,4);startHost().catch(e=>console.warn(e));const box=q('#invite');q('#ititle').textContent=`${from} invites you`;q('#itext').textContent=`${GAMES[d.game]} · ${players.length===4?'2 v 2':'1 v 1'}`;
+ notify(from,`invites you to ${GAMES[d.game]}`,4);startHost().catch(e=>console.warn(e));const box=q('#invite');q('#ititle').textContent=`${from} invites you`;q('#itext').textContent=`${GAMES[d.game]} · ${d.game==='hv'?players.length+' pilots':players.length>2?'2 v 2':'1 v 1'}`;
  const f=q('#iface');f.textContent='';f.append(face(id));box.hidden=false;box.dataset.m=d.m;
- q('#iyes').onclick=()=>{box.hidden=true;pauseGame();stash();match={id:d.m,game:d.game,host:id,players,started:false};buttons();go(4);status('Accepted. Waiting for the game to begin…');reply(true)};
+ q('#iyes').onclick=()=>{box.hidden=true;pauseGame();stash();match={id:d.m,game:d.game,host:id,players,started:false};buttons();go(4);if(STAGE.includes(d.game))openStage(d.game);status('Accepted. Waiting for the game to begin…');reply(true)};
  q('#ino').onclick=()=>{box.hidden=true;reply(false)}});
 onApp('ans',(id,from,d)=>{if(!match||match.id!==d.m||match.host!==S.id||!match.waiting.has(id))return;
  if(!d.ok){toAll({t:'quit',why:`${from} declined or is busy.`});return endMatch(`${from} declined or is busy.`)}
@@ -98,13 +103,18 @@ onApp('go',(id,from,d)=>{if(mine(d)&&id===match.host&&!match.started)begin(d.sta
 onApp('s',(id,from,d)=>{if(mine(d)&&id===match.host&&match.started){match.state=d.state;showMatch()}});
 onApp('g',(id,from,d)=>{if(mine(d)&&match.host===S.id&&match.started&&match.players.some(p=>p.id===id))referee(id,d.move)});
 onApp('quit',(id,from,d)=>{if(!q('#invite').hidden&&q('#invite').dataset.m===d.m)q('#invite').hidden=true;
- if(!mine(d)||!match.players.some(p=>p.id===id))return;const why=d.why||`${from} left the game.`;if(match.host===S.id)others().filter(p=>p.id!==id).forEach(p=>tell(p.id,{t:'quit',why}).catch(()=>{}));endMatch(why);notify(from,why,4)});
+ if(!mine(d)||!match.players.some(p=>p.id===id))return;const why=d.why||`${from} left the game.`;
+ if(match.game==='hv'&&match.started&&match.host===S.id&&match.players.length>2){match.players=match.players.filter(p=>p.id!==id);toAll({t:'drop',who:id,why});post({cmd:'left',id,why});return}
+if(match.host===S.id)others().filter(p=>p.id!==id).forEach(p=>tell(p.id,{t:'quit',why}).catch(()=>{}));endMatch(why);notify(from,why,4)});
 
 function firstState(){const g=match.game;
+ if(g==='hv')return{won:null};
+ if(g==='carrom'){const P=match.players,bots=['Bot Asha','Bot Kiran','Bot Meera'];
+  return{won:null,seats:P.length===2?P:[0,1,2,3].map(side=>P.find(p=>p.side===side)||{name:bots[side-1],team:side%2,side,bot:true})}}
  if(g==='ttt')return{cells:Array(9).fill(''),turn:0,won:null};
  if(g==='rps')return{picks:{},last:null,points:[0,0],won:null};
  return{p:Object.fromEntries(match.players.map(p=>[p.id,{score:0,board:'',over:false}])),won:null}}
-function begin(state){match.started=true;match.state=state;status('');q('#solo').hidden=match.game!=='tetris';q('#friendsplay').hidden=true;q('#vs').hidden=false;
+function begin(state){match.started=true;match.state=state;status('');if(STAGE.includes(match.game))return stageStart();q('#solo').hidden=match.game!=='tetris';q('#friendsplay').hidden=true;q('#vs').hidden=false;
  q('#gtitle').textContent=GAMES[match.game];if(match.game==='tetris'){reset();setState('idle');status('');match.timer=setInterval(()=>{if(T.state==='run')tetrisReport(false)},2000)}
  showMatch();go(4);notify('Game on',`${GAMES[match.game]} has started${match.game==='tetris'?': press Start':''}`,4)}
 function move_(mv){if(!match||!match.started)return;if(match.host===S.id)referee(S.id,mv);else tell(match.host,{t:'g',move:mv}).catch(()=>{})}
@@ -144,7 +154,7 @@ function showMatch(){const box=q('#vs'),s=match.state;box.textContent='';const m
  else{const b=el('button','Exit game');b.onclick=quitMatch;box.append(b)}
  buttons()}
 function quitMatch(){if(!match)return;if(!match.over){if(match.host===S.id)toAll({t:'quit'});else tell(match.host,{t:'quit'}).catch(()=>{})}endMatch('')}
-function endMatch(why){if(!match)return;clearInterval(match.timer);match=null;q('#vs').hidden=true;q('#solo').hidden=false;q('#friendsplay').hidden=false;q('#gtitle').textContent='Tetris · Endless';status(why);gamesRestore()}
+function endMatch(why){if(!match)return;clearInterval(match.timer);if(STAGE.includes(match.game)&&match.started)post({cmd:'left',id:'',why:why||'The game ended'});match=null;q('#vs').hidden=true;q('#solo').hidden=false;q('#friendsplay').hidden=false;q('#gtitle').textContent='Tetris · Endless';status(why);gamesRestore()}
 function gamesRestore(){const d=DATA.tetris;if(d){T.g=d.g;T.p=d.p;T.bag=d.bag;T.score=d.score;T.lines=d.lines;T.acc=0;setState('pause')}else{reset();setState('idle')}}
 function gamesStart(){window.gamesReady=true;gamesRestore();showBoard();showWho()}
 reset();buttons();draw();

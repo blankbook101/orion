@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Polysphere</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}html,body{height:100%;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;background:#120c2e;font-family:system-ui,sans-serif}
+canvas{display:block;width:100%;height:100%}
+button{position:fixed;top:calc(10px + env(safe-area-inset-top));min-width:44px;height:40px;padding:0 12px;border-radius:12px;border:1px solid #ffffff38;background:#ffffff14;color:#fff;font:700 14px system-ui}
+#exit{left:10px}#skip{right:10px}#hint{right:74px}button:active{transform:scale(.94)}
+</style></head>
+<body><canvas id="c"></canvas><button id="exit" aria-label="Exit">✕</button><button id="hint">Hint</button><button id="skip">Skip</button>
+<script src="common.js"></script><script src="poly.js"></script></body></html>
